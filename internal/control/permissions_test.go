@@ -30,8 +30,9 @@ func TestInstallCommandIncludesAllowedRoots(t *testing.T) {
 		Token   string `json:"token"`
 		Command string `json:"command"`
 	}
-	requestJSON(t, admin, http.MethodGet, fmt.Sprintf("%s/api/hosts/%d/install-command", base, host.ID), nil, &install, nil)
+	requestJSON(t, admin, http.MethodGet, fmt.Sprintf("%s/api/hosts/%d/install-command?changes_confirmed=true", base, host.ID), nil, &install, nil)
 	for _, expected := range []string{
+		"--confirm-changes",
 		"--allowed-root '/data/with space'",
 		"--allowed-root '/srv/quote'\"'\"'root'",
 	} {
@@ -41,13 +42,37 @@ func TestInstallCommandIncludesAllowedRoots(t *testing.T) {
 	}
 }
 
+func TestInstallCommandRequiresChangeConfirmation(t *testing.T) {
+	_, base, admin := newOptimizationServer(t)
+	var host shared.Host
+	requestJSON(t, admin, http.MethodPost, base+"/api/hosts", map[string]any{
+		"name":          "consent-host",
+		"allowed_roots": []string{"/data/orbit-console"},
+	}, &host, nil)
+
+	response, body := doJSON(t, admin, http.MethodGet, fmt.Sprintf("%s/api/hosts/%d/install-command", base, host.ID), nil, nil)
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("install command without confirmation status = %d: %s", response.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "explicit confirmation") {
+		t.Fatalf("install command missing confirmation error: %s", body)
+	}
+}
+
 func TestInstallAgentScriptConfiguresACL(t *testing.T) {
 	script := string(installAgentScript)
 	for _, expected := range []string{
+		"--confirm-changes",
+		"CHANGES_CONFIRMED=true",
+		"target machine changes require explicit confirmation; re-run with --confirm-changes",
 		"--permissions-only",
 		"--allowed-root",
-		`setfacl -R -P -m "u:${SERVICE_USER}:rwX"`,
-		`find -P "$root" -type d -exec setfacl -m "d:u:${SERVICE_USER}:rwx"`,
+		`if ! setfacl -R -P -m "u:${SERVICE_USER}:rwX" -- "$root"; then`,
+		`if ! find -P "$root" -type d -exec setfacl -m "d:u:${SERVICE_USER}:rwx" -- {} +; then`,
+		"warning: failed to update ACLs for one or more entries under",
+		"warning: failed to set default ACLs for one or more directories under",
+		"Agent directory permissions updated with warnings",
+		"Configured ACL access for ${#ALLOWED_ROOTS[@]} allowed root(s) with warnings",
 		"setfacl is required; install the acl package and retry",
 		"User=$SERVICE_USER",
 		"NoNewPrivileges=true",
@@ -66,17 +91,18 @@ func TestProvisionPassesAllowedRoots(t *testing.T) {
 	fingerprint := permissionTestFingerprint(t, base, admin, host.ID, credential.ID, sshServer)
 
 	response, body := doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/provision", base, host.ID), map[string]any{
-		"credential_id": credential.ID,
-		"address":       "127.0.0.1",
-		"fingerprint":   fingerprint,
-		"install_root":  "/opt/orbit-console",
+		"credential_id":     credential.ID,
+		"address":           "127.0.0.1",
+		"fingerprint":       fingerprint,
+		"install_root":      "/opt/orbit-console",
+		"changes_confirmed": true,
 	}, nil)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("provision status = %d: %s", response.StatusCode, body)
 	}
 	command := nextSSHCommand(t, sshServer)
 	for _, expected := range []string{
-		`bash "$tmp" --server`,
+		`bash "$tmp" --confirm-changes --server`,
 		"--token 'fc_enroll_",
 		"--install-root '/opt/orbit-console'",
 		"--allowed-root '/data/acl test'",
@@ -89,6 +115,33 @@ func TestProvisionPassesAllowedRoots(t *testing.T) {
 	var tokenHash string
 	if err := server.db.QueryRow(`SELECT enrollment_token_hash FROM hosts WHERE id = ?`, host.ID).Scan(&tokenHash); err != nil || tokenHash == "" {
 		t.Fatalf("provision did not store enrollment token hash: %q, %v", tokenHash, err)
+	}
+}
+
+func TestProvisionRequiresChangeConfirmation(t *testing.T) {
+	server, base, admin := newOptimizationServer(t)
+	host := createPermissionTestHost(t, base, admin)
+	var tokenBefore string
+	if err := server.db.QueryRow(`SELECT enrollment_token_hash FROM hosts WHERE id = ?`, host.ID).Scan(&tokenBefore); err != nil {
+		t.Fatal(err)
+	}
+
+	response, body := doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/provision", base, host.ID), map[string]any{
+		"address":     "127.0.0.1",
+		"fingerprint": "confirmed",
+	}, nil)
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("provision without confirmation status = %d: %s", response.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "explicit confirmation") {
+		t.Fatalf("provision missing confirmation error: %s", body)
+	}
+	var tokenAfter string
+	if err := server.db.QueryRow(`SELECT enrollment_token_hash FROM hosts WHERE id = ?`, host.ID).Scan(&tokenAfter); err != nil {
+		t.Fatal(err)
+	}
+	if tokenAfter != tokenBefore {
+		t.Fatal("unconfirmed provision rotated the enrollment token")
 	}
 }
 
@@ -126,12 +179,25 @@ func TestRepairPermissionsRequiresFingerprintAndPreservesEnrollmentToken(t *test
 		"address":       "127.0.0.1",
 		"fingerprint":   fingerprint,
 	}, nil)
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("repair without confirmation status = %d: %s", response.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "explicit confirmation") {
+		t.Fatalf("repair missing confirmation error: %s", body)
+	}
+
+	response, body = doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/repair-permissions", base, host.ID), map[string]any{
+		"credential_id":     credential.ID,
+		"address":           "127.0.0.1",
+		"fingerprint":       fingerprint,
+		"changes_confirmed": true,
+	}, nil)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("repair status = %d: %s", response.StatusCode, body)
 	}
 	command := nextSSHCommand(t, sshServer)
 	for _, expected := range []string{
-		`bash "$tmp" --permissions-only`,
+		`bash "$tmp" --confirm-changes --permissions-only`,
 		"--allowed-root '/data/acl test'",
 		"--allowed-root '/srv/acl'",
 	} {
@@ -158,6 +224,9 @@ func TestRepairPermissionsRequiresFingerprintAndPreservesEnrollmentToken(t *test
 	}
 	if strings.Contains(auditDetail, "saved-password") || strings.Contains(auditDetail, "saved-sudo") {
 		t.Fatalf("permission repair audit exposed credentials: %s", auditDetail)
+	}
+	if !strings.Contains(auditDetail, "changes_confirmed") {
+		t.Fatalf("permission repair audit missing confirmation: %s", auditDetail)
 	}
 }
 

@@ -22,6 +22,15 @@ if [[ ! -x "$control_bin" ]]; then
   chmod +x "$control_bin"
 fi
 
+if [[ "${1:-}" == "--lan" ]]; then
+  if [[ -z "${2:-}" ]]; then
+    echo "[Orbit Console] Usage: ./start.sh --lan <control-host-ip-or-domain>" >&2
+    exit 1
+  fi
+  export ORBITCONSOLE_LISTEN="0.0.0.0:8080"
+  export ORBITCONSOLE_PUBLIC_URL="http://$2:8080"
+fi
+
 export ORBITCONSOLE_LISTEN="${ORBITCONSOLE_LISTEN:-127.0.0.1:8080}"
 export ORBITCONSOLE_PUBLIC_URL="${ORBITCONSOLE_PUBLIC_URL:-http://127.0.0.1:8080}"
 export ORBITCONSOLE_DATA_DIR="${ORBITCONSOLE_DATA_DIR:-./data}"
@@ -31,6 +40,7 @@ export ORBITCONSOLE_ADMIN_USERNAME="${ORBITCONSOLE_ADMIN_USERNAME:-admin}"
 mkdir -p "$ORBITCONSOLE_DATA_DIR" "$ORBITCONSOLE_AGENT_BIN_DIR"
 
 echo "[Orbit Console] Starting at $ORBITCONSOLE_PUBLIC_URL"
+echo "[Orbit Console] Remote Agents must be able to reach this URL; 127.0.0.1 and localhost only work on this machine."
 echo "[Orbit Console] Press Ctrl+C to stop."
 if [[ -n "${ORBITCONSOLE_ADMIN_PASSWORD:-}" ]]; then
   echo "[Orbit Console] Initial admin: $ORBITCONSOLE_ADMIN_USERNAME"

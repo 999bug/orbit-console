@@ -191,8 +191,8 @@ export const api = {
       body: JSON.stringify(input),
     });
   },
-  installCommand(id: number) {
-    return request<InstallCommand>(`/api/hosts/${id}/install-command`);
+  installCommand(id: number, changesConfirmed: boolean) {
+    return request<InstallCommand>(`/api/hosts/${id}/install-command${queryString({ changes_confirmed: changesConfirmed })}`);
   },
   tasks(hostId?: number, signal?: AbortSignal) {
     return request<ChangeTask[]>(`/api/tasks${queryString({ host_id: hostId })}`, { signal });

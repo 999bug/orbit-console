@@ -267,6 +267,10 @@ func (s *Server) handleInstallCommand(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAuth(w, r, "admin"); !ok {
 		return
 	}
+	if r.URL.Query().Get("changes_confirmed") != "true" {
+		writeError(w, http.StatusBadRequest, "target machine changes require explicit confirmation")
+		return
+	}
 	id := pathID(r, "id")
 	host, err := s.hostByID(id)
 	if err != nil {
@@ -284,7 +288,7 @@ func (s *Server) handleInstallCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	server := strings.TrimRight(s.cfg.PublicURL, "/")
-	command := fmt.Sprintf("curl -fsSL %s/install-agent.sh | sudo bash -s -- --server %s --token %s", shellQuote(server+"/install-agent.sh"), shellQuote(server), shellQuote(token)) + allowedRootArgs(roots)
+	command := fmt.Sprintf("curl -fsSL %s/install-agent.sh | sudo bash -s -- --confirm-changes --server %s --token %s", shellQuote(server+"/install-agent.sh"), shellQuote(server), shellQuote(token)) + allowedRootArgs(roots)
 	writeJSON(w, http.StatusOK, map[string]string{"server": server, "token": token, "command": command})
 }
 

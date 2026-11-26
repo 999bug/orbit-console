@@ -45,20 +45,26 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
   const [credentialsLoading, setCredentialsLoading] = useState(false);
   const [credentialsError, setCredentialsError] = useState<string>();
   const [fingerprintConfirmed, setFingerprintConfirmed] = useState(false);
+  const [installChangesConfirmed, setInstallChangesConfirmed] = useState(false);
+  const [repairChangesConfirmed, setRepairChangesConfirmed] = useState(false);
   const selectedCredentialValue = Form.useWatch('credential_id', form);
   const selectedCredentialId = typeof selectedCredentialValue === 'number' ? selectedCredentialValue : undefined;
+  const installRoot = Form.useWatch('install_root', form) || '/usr/local';
 
   const resetVerification = () => {
     setTestResult(undefined);
     setFingerprint('');
     setFingerprintConfirmed(false);
+    setInstallChangesConfirmed(false);
+    setRepairChangesConfirmed(false);
   };
 
   const loadInstallCommand = useCallback(async () => {
+    if (!installChangesConfirmed) return;
     setInstallLoading(true);
     setInstallError(undefined);
     try {
-      const result = await api.installCommand(host.id);
+      const result = await api.installCommand(host.id, true);
       setInstallInfo(result);
       setServerUrl(result.server || window.location.origin);
     } catch (error) {
@@ -66,21 +72,23 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
     } finally {
       setInstallLoading(false);
     }
-  }, [host.id]);
+  }, [host.id, installChangesConfirmed]);
 
   useEffect(() => {
     setServerUrl(window.location.origin);
     setTestResult(draft?.testResult);
     setFingerprint(draft?.testResult.fingerprint ?? '');
     setFingerprintConfirmed(false);
+    setInstallChangesConfirmed(false);
+    setRepairChangesConfirmed(false);
     setInstallInfo(undefined);
     setActiveTab('ssh');
     form.resetFields();
   }, [host.id, draft, form]);
 
   useEffect(() => {
-    if (activeTab === 'manual' && !installInfo) void loadInstallCommand();
-  }, [activeTab, installInfo, loadInstallCommand]);
+    if (activeTab === 'manual' && installChangesConfirmed && !installInfo) void loadInstallCommand();
+  }, [activeTab, installChangesConfirmed, installInfo, loadInstallCommand]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -107,7 +115,7 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
   const normalizedServer = serverUrl.replace(/\/$/, '');
   const allowedRootArgs = host.allowed_roots.map((root) => ` --allowed-root ${shellQuote(root)}`).join('');
   const installCommand = token
-    ? `curl -fsSL ${shellQuote(`${normalizedServer}/install-agent.sh`)} | sudo bash -s -- --server ${shellQuote(normalizedServer)} --token ${shellQuote(token)}${allowedRootArgs}`
+    ? `curl -fsSL ${shellQuote(`${normalizedServer}/install-agent.sh`)} | sudo bash -s -- --confirm-changes --server ${shellQuote(normalizedServer)} --token ${shellQuote(token)}${allowedRootArgs}`
     : '';
 
   const testConnection = async () => {
@@ -165,6 +173,10 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
       message.warning('请先核对并勾选确认主机指纹。');
       return;
     }
+    if (!installChangesConfirmed) {
+      message.warning('请先阅读并同意目标机配置变更。');
+      return;
+    }
     setProvisioning(true);
     try {
       const input: ProvisionInput = {
@@ -178,9 +190,11 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
         fingerprint,
         sudo_password: selectedCredentialId ? '' : values.sudo_password ?? '',
         install_root: values.install_root.trim(),
+        changes_confirmed: true,
       };
       await api.provision(host.id, input);
       message.success('安装指令已下发，主机上线后会自动同步状态。');
+      setInstallChangesConfirmed(false);
       form.setFieldsValue({ password: '', private_key: '', sudo_password: '' });
       onProvisioned?.();
     } catch (error) {
@@ -209,6 +223,10 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
       message.warning('请先核对并勾选确认主机指纹。');
       return;
     }
+    if (!repairChangesConfirmed) {
+      message.warning('请先阅读并同意目录 ACL 变更。');
+      return;
+    }
     setRepairing(true);
     try {
       const input: PermissionRepairInput = {
@@ -221,9 +239,11 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
         private_key_passphrase: selectedCredentialId ? '' : values.private_key_passphrase ?? '',
         fingerprint,
         sudo_password: selectedCredentialId ? '' : values.sudo_password ?? '',
+        changes_confirmed: true,
       };
       await api.repairPermissions(host.id, input);
       message.success('目录权限已修复，可返回文件页刷新。');
+      setRepairChangesConfirmed(false);
       form.setFieldsValue({ password: '', private_key: '', sudo_password: '' });
       onProvisioned?.();
     } catch (error) {
@@ -294,7 +314,7 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
           <Input.Password placeholder="与私钥二选一" autoComplete="new-password" disabled={Boolean(selectedCredentialId)} />
         </Form.Item>
         <Form.Item name="install_root" label="安装目录" rules={[{ required: true, message: '请输入安装目录' }]}>
-          <Input placeholder="/opt/orbit-console" />
+          <Input placeholder="/opt/orbit-console" onChange={() => setInstallChangesConfirmed(false)} />
         </Form.Item>
       </div>
       <Form.Item name="private_key" label="SSH 私钥" extra="粘贴 PEM 格式私钥；使用私钥时无需填写密码。">
@@ -303,18 +323,6 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
       <Form.Item name="private_key_passphrase" label="私钥口令">
         <Input.Password placeholder="私钥已加密时填写" autoComplete="new-password" disabled={Boolean(selectedCredentialId)} />
       </Form.Item>
-      <Space wrap>
-        <Button icon={<SafetyCertificateOutlined />} onClick={testConnection} loading={testing}>{draft ? '重新测试连接' : '测试连接并获取指纹'}</Button>
-        <Button type="primary" icon={<ThunderboltOutlined />} onClick={provision} loading={provisioning} disabled={!fingerprint}>确认指纹并一键安装</Button>
-        <Button icon={<SafetyCertificateOutlined />} onClick={repairPermissions} loading={repairing} disabled={!fingerprint || !fingerprintConfirmed}>修复目录权限</Button>
-      </Space>
-      <Alert
-        className="section-gap"
-        type="info"
-        showIcon
-        message="允许目录权限自动配置"
-        description="安装 Agent 时会把当前保护目录的 ACL 授予 orbit-console 服务账号，并为子目录设置默认 ACL。已有主机可在确认指纹后点击“修复目录权限”；目标主机需要安装 acl 软件包以提供 setfacl。"
-      />
       {testResult && (
         <Alert
           className="section-gap"
@@ -341,6 +349,39 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
       )}
       <Alert
         className="section-gap"
+        type="warning"
+        showIcon
+        message="安装 Agent 将修改目标机"
+        description={
+          <div>
+            <div>创建 orbit-console 系统用户和用户组，以及 /var/lib/orbit-console-agent 目录。</div>
+            <div>对允许目录递归添加 ACL：<Typography.Text code>u:orbit-console:rwX</Typography.Text>，并为目录添加默认 ACL。</div>
+            <div>允许目录：<Typography.Text code>{host.allowed_roots.join('、')}</Typography.Text></div>
+            <div>安装二进制到 <Typography.Text code>{installRoot}/bin/orbit-console-agent</Typography.Text>，写入并启用 <Typography.Text code>orbit-console-agent</Typography.Text> systemd 服务。</div>
+            <div>不会跟随符号链接，不会修改 SSH 或防火墙配置。</div>
+          </div>
+        }
+      />
+      <Checkbox className="section-gap-small" checked={installChangesConfirmed} onChange={(event) => setInstallChangesConfirmed(event.target.checked)}>
+        我已阅读并同意上述目标机配置变更
+      </Checkbox>
+      <Alert
+        className="section-gap"
+        type="warning"
+        showIcon
+        message="修复目录权限将修改目标机"
+        description={`仅对允许目录递归添加或更新 orbit-console 的访问 ACL 和目录默认 ACL：${host.allowed_roots.join('、')}。不会重装 Agent，也不会修改 systemd 服务。`}
+      />
+      <Checkbox className="section-gap-small" checked={repairChangesConfirmed} onChange={(event) => setRepairChangesConfirmed(event.target.checked)}>
+        我已阅读并同意上述目录 ACL 变更
+      </Checkbox>
+      <Space wrap>
+        <Button icon={<SafetyCertificateOutlined />} onClick={testConnection} loading={testing}>{draft ? '重新测试连接' : '测试连接并获取指纹'}</Button>
+        <Button type="primary" icon={<ThunderboltOutlined />} onClick={provision} loading={provisioning} disabled={!fingerprint || !fingerprintConfirmed || !installChangesConfirmed}>确认指纹并一键安装</Button>
+        <Button icon={<SafetyCertificateOutlined />} onClick={repairPermissions} loading={repairing} disabled={!fingerprint || !fingerprintConfirmed || !repairChangesConfirmed}>修复目录权限</Button>
+      </Space>
+      <Alert
+        className="section-gap"
         type="info"
         showIcon
         message="安全提示"
@@ -351,7 +392,33 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
 
   const manualTab = (
     <Space direction="vertical" size="large" className="full-width">
-      {installLoading ? (
+      <Alert
+        type="warning"
+        showIcon
+        message="手动安装也会修改目标机"
+        description={
+          <div>
+            <div>命令会创建 orbit-console 系统用户和目录，对允许目录递归添加 ACL，并安装、启用 systemd 服务。</div>
+            <div>允许目录：<Typography.Text code>{host.allowed_roots.join('、')}</Typography.Text></div>
+            <div>默认安装目录：<Typography.Text code>/usr/local/bin/orbit-console-agent</Typography.Text></div>
+          </div>
+        }
+      />
+      <Checkbox
+        checked={installChangesConfirmed}
+        onChange={(event) => {
+          setInstallChangesConfirmed(event.target.checked);
+          if (!event.target.checked) {
+            setInstallInfo(undefined);
+            setInstallError(undefined);
+          }
+        }}
+      >
+        我已阅读并同意上述目标机配置变更
+      </Checkbox>
+      {!installChangesConfirmed ? (
+        <Alert type="info" showIcon message="确认后才会生成注册令牌和安装命令" description="未确认时不会创建令牌，也不会显示可执行的安装命令。" />
+      ) : installLoading ? (
         <Alert type="info" showIcon message="正在获取一次性注册令牌…" />
       ) : installError ? (
         <Alert type="error" showIcon message="注册令牌加载失败" description={installError} action={<Button onClick={() => void loadInstallCommand()}>重试</Button>} />
@@ -367,7 +434,15 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
           </div>
           <Form layout="vertical">
             <Form.Item label="控制服务地址" extra="请填写目标主机可以访问的地址，默认使用当前页面地址。">
-              <Input value={serverUrl} onChange={(event) => setServerUrl(event.target.value)} placeholder="https://control.example.com" />
+              <Input
+                value={serverUrl}
+                onChange={(event) => {
+                  setServerUrl(event.target.value);
+                  setInstallChangesConfirmed(false);
+                  setInstallInfo(undefined);
+                }}
+                placeholder="https://control.example.com"
+              />
             </Form.Item>
           </Form>
           <div>

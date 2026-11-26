@@ -25,6 +25,7 @@ type sshRequest struct {
 	Fingerprint          string `json:"fingerprint"`
 	SudoPassword         string `json:"sudo_password"`
 	InstallRoot          string `json:"install_root"`
+	ChangesConfirmed     bool   `json:"changes_confirmed"`
 }
 
 func (s *Server) handleSSHTest(w http.ResponseWriter, r *http.Request) {
@@ -76,6 +77,10 @@ func (s *Server) handleProvision(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "fingerprint confirmation is required")
 		return
 	}
+	if !request.ChangesConfirmed {
+		writeError(w, http.StatusBadRequest, "target machine changes require explicit confirmation")
+		return
+	}
 	client, _, err := dialSSH(request, request.Fingerprint)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -98,13 +103,13 @@ func (s *Server) handleProvision(w http.ResponseWriter, r *http.Request) {
 	if installRoot == "" {
 		installRoot = "/usr/local"
 	}
-	args := fmt.Sprintf(`bash "$tmp" --server %s --token %s --install-root %s`, shellQuote(server), shellQuote(token), shellQuote(installRoot)) + allowedRootArgs(roots)
+	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --install-root %s`, shellQuote(server), shellQuote(token), shellQuote(installRoot)) + allowedRootArgs(roots)
 	output, runErr := runRemoteAgentScript(r.Context(), client, scriptURL, args, request.SudoPassword, 5*time.Minute)
 	if runErr != nil {
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("agent installation failed: %s", strings.TrimSpace(string(output))))
 		return
 	}
-	s.audit(user, r, "host.provision", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": request.Address})
+	s.audit(user, r, "host.provision", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": request.Address, "changes_confirmed": "true"})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": string(output), "enrollment_token": token})
 }
 
@@ -132,6 +137,10 @@ func (s *Server) handleRepairPermissions(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "fingerprint confirmation is required")
 		return
 	}
+	if !request.ChangesConfirmed {
+		writeError(w, http.StatusBadRequest, "target machine changes require explicit confirmation")
+		return
+	}
 	roots, err := normalizeRoots(host.AllowedRoots)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "host has invalid allowed roots")
@@ -144,13 +153,13 @@ func (s *Server) handleRepairPermissions(w http.ResponseWriter, r *http.Request)
 	}
 	defer client.Close()
 	server := strings.TrimRight(s.cfg.PublicURL, "/")
-	args := `bash "$tmp" --permissions-only` + allowedRootArgs(roots)
+	args := `bash "$tmp" --confirm-changes --permissions-only` + allowedRootArgs(roots)
 	output, runErr := runRemoteAgentScript(r.Context(), client, server+"/install-agent.sh", args, request.SudoPassword, 5*time.Minute)
 	if runErr != nil {
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("permission repair failed: %s", strings.TrimSpace(string(output))))
 		return
 	}
-	s.audit(user, r, "host.repair_permissions", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": request.Address})
+	s.audit(user, r, "host.repair_permissions", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": request.Address, "changes_confirmed": "true"})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": string(output)})
 }
 

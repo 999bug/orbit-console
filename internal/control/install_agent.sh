@@ -7,6 +7,8 @@ INSTALL_ROOT="/usr/local"
 DATA_DIR="/var/lib/orbit-console-agent"
 SERVICE_USER="orbit-console"
 PERMISSIONS_ONLY=false
+CHANGES_CONFIRMED=false
+PERMISSION_WARNINGS=false
 ALLOWED_ROOTS=()
 
 while [[ $# -gt 0 ]]; do
@@ -17,6 +19,7 @@ while [[ $# -gt 0 ]]; do
     --data-dir) DATA_DIR="${2:-}"; shift 2 ;;
     --service-user) SERVICE_USER="${2:-}"; shift 2 ;;
     --allowed-root) ALLOWED_ROOTS+=("${2:-}"); shift 2 ;;
+    --confirm-changes) CHANGES_CONFIRMED=true; shift ;;
     --permissions-only) PERMISSIONS_ONLY=true; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -26,10 +29,14 @@ if [[ "$(id -u)" -ne 0 ]]; then
   echo "run this installer as root or with sudo" >&2
   exit 2
 fi
+if [[ "$CHANGES_CONFIRMED" != true ]]; then
+  echo "target machine changes require explicit confirmation; re-run with --confirm-changes" >&2
+  exit 2
+fi
 if [[ "$PERMISSIONS_ONLY" == false ]]; then
   if [[ -z "$SERVER" || -z "$TOKEN" ]]; then
-    echo "usage: install-agent.sh --server https://control.example --token TOKEN [--allowed-root PATH ...]" >&2
-    echo "       install-agent.sh --permissions-only --allowed-root PATH [--service-user USER]" >&2
+    echo "usage: install-agent.sh --confirm-changes --server https://control.example --token TOKEN [--allowed-root PATH ...]" >&2
+    echo "       install-agent.sh --confirm-changes --permissions-only --allowed-root PATH [--service-user USER]" >&2
     exit 2
   fi
   if ! command -v systemctl >/dev/null 2>&1; then
@@ -73,8 +80,15 @@ configure_permissions() {
       echo "allowed root is not an existing directory: $root" >&2
       exit 1
     fi
-    setfacl -R -P -m "u:${SERVICE_USER}:rwX" -- "$root"
-    find -P "$root" -type d -exec setfacl -m "d:u:${SERVICE_USER}:rwx" -- {} +
+    if ! setfacl -R -P -m "u:${SERVICE_USER}:rwX" -- "$root"; then
+      PERMISSION_WARNINGS=true
+      echo "warning: failed to update ACLs for one or more entries under $root; continuing with access verification" >&2
+      echo "check immutable attributes, read-only mounts, and filesystem ACL support for the paths reported above" >&2
+    fi
+    if ! find -P "$root" -type d -exec setfacl -m "d:u:${SERVICE_USER}:rwx" -- {} +; then
+      PERMISSION_WARNINGS=true
+      echo "warning: failed to set default ACLs for one or more directories under $root" >&2
+    fi
     if command -v runuser >/dev/null 2>&1; then
       if ! runuser -u "$SERVICE_USER" -- sh -c 'test -r "$1" && test -w "$1" && test -x "$1"' sh "$root"; then
         echo "$SERVICE_USER cannot access $root; check parent directory permissions" >&2
@@ -99,7 +113,11 @@ if [[ "$PERMISSIONS_ONLY" == true ]]; then
     exit 2
   fi
   configure_permissions
-  echo "Agent directory permissions updated for ${#ALLOWED_ROOTS[@]} root(s)."
+  if [[ "$PERMISSION_WARNINGS" == true ]]; then
+    echo "Agent directory permissions updated with warnings for ${#ALLOWED_ROOTS[@]} root(s); review setfacl errors above."
+  else
+    echo "Agent directory permissions updated for ${#ALLOWED_ROOTS[@]} root(s)."
+  fi
   exit 0
 fi
 
@@ -164,7 +182,11 @@ EOF
 systemctl daemon-reload
 systemctl enable --now orbit-console-agent
 if (( ${#ALLOWED_ROOTS[@]} > 0 )); then
-  echo "Configured ACL access for ${#ALLOWED_ROOTS[@]} allowed root(s)."
+  if [[ "$PERMISSION_WARNINGS" == true ]]; then
+    echo "Configured ACL access for ${#ALLOWED_ROOTS[@]} allowed root(s) with warnings; review setfacl errors above."
+  else
+    echo "Configured ACL access for ${#ALLOWED_ROOTS[@]} allowed root(s)."
+  fi
 else
   echo "No allowed roots were supplied; ensure $SERVICE_USER can access the configured backup test directories."
 fi
