@@ -285,6 +285,7 @@ type commandSSHServer struct {
 	fingerprint string
 	listener    net.Listener
 	commands    chan string
+	onCommand   func(string) error
 	done        chan struct{}
 }
 
@@ -380,6 +381,14 @@ func (server *commandSSHServer) handleConnection(connection net.Conn, config *ss
 			}
 			server.commands <- payload.Command
 			_ = request.Reply(true, nil)
+			if server.onCommand != nil {
+				if err := server.onCommand(payload.Command); err != nil {
+					_, _ = io.WriteString(channel, err.Error())
+					_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{1}))
+					_ = channel.Close()
+					break requestLoop
+				}
+			}
 			_, _ = io.WriteString(channel, "Linux\nx86_64\nquick-host\n")
 			_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
 			_ = channel.Close()

@@ -14,6 +14,9 @@ var webAssets embed.FS
 //go:embed install_agent.sh
 var installAgentScript []byte
 
+//go:embed install_worker.sh
+var installWorkerScript []byte
+
 func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		writeError(w, http.StatusNotFound, "not found")
@@ -48,4 +51,10 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-sh; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(installAgentScript)
+}
+
+func (s *Server) handleWorkerInstallScript(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/x-sh; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(installWorkerScript)
 }

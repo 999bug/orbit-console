@@ -24,6 +24,7 @@ import type {
   User,
   Worker,
   WorkerInput,
+  WorkerProvisionResult,
 } from '@/types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
@@ -179,6 +180,12 @@ export const api = {
       body: JSON.stringify(input),
     });
   },
+  testSSHConnection(input: SSHConnection) {
+    return request<SSHTestResult>('/api/ssh-test', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
   provision(id: number, input: ProvisionInput) {
     return request<unknown>(`/api/hosts/${id}/provision`, {
       method: 'POST',
@@ -247,6 +254,12 @@ export const api = {
   },
   createWorker(input: WorkerInput) {
     return request<Worker>('/api/workers', { method: 'POST', body: JSON.stringify(input) });
+  },
+  provisionWorker(id: number, input: ProvisionInput) {
+    return request<WorkerProvisionResult>(`/api/workers/${id}/provision`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   },
   deleteWorker(id: number) {
     return request<void>(`/api/workers/${id}`, { method: 'DELETE' });

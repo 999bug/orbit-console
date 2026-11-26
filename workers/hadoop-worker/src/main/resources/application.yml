@@ -8,6 +8,7 @@ orbit:
   worker:
     version: ${project.version}
     capabilities: kudu
+    state-file: ${ORBIT_WORKER_STATE_FILE:}
     poll-interval: 2s
     connect-timeout: 5s
     request-timeout: 30s

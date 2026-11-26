@@ -1,0 +1,208 @@
+# Agent 使用
+
+本文介绍如何注册 Linux 主机、安装 Agent、配置目录权限，以及使用文件操作和变更任务。
+
+- [前置条件](#前置条件)
+- [添加主机](#添加主机)
+- [一键安装 Agent](#一键安装-agent)
+- [目标机变更范围](#目标机变更范围)
+- [目录 ACL](#目录-acl)
+- [手动安装](#手动安装)
+- [文件操作](#文件操作)
+- [变更任务](#变更任务)
+- [服务运维](#服务运维)
+- [安全边界](#安全边界)
+
+## 前置条件
+
+目标 Linux 主机需要：
+
+- 可用的 SSH 账号，并具备 root 或 sudo 权限
+- systemd
+- `curl`
+- 已存在的允许根目录
+- 自动配置 ACL 时具备 `setfacl`
+
+如果没有 `setfacl`，安装会失败。项目不会自动安装系统软件包。
+
+Debian / Ubuntu：
+
+```bash
+sudo apt-get install -y acl
+```
+
+RHEL / Rocky Linux / AlmaLinux / Fedora：
+
+```bash
+sudo dnf install -y acl
+```
+
+控制服务必须已通过 LAN 模式或反向代理暴露给目标主机，详见 [部署文档](deployment.md#远程-agent-与网络可达性)。
+
+## 添加主机
+
+1. 以管理员登录控制台。
+2. 进入“主机管理 → SSH 凭据”，保存 SSH 用户名、密码和可选的 sudo 密码。
+3. 选择“一键添加主机”或“手动添加”。
+4. 填写主机名称、SSH 地址和允许根目录。
+5. 提交后进入主机的“注册 / 安装”。
+
+允许根目录必须是目标主机上已存在的绝对 Linux 路径，不能使用 `/`。Agent 会解析符号链接，并把解析后的目录作为实际访问边界。
+
+创建主机记录时，后端会生成初始注册令牌；手动安装命令和安装操作仍需经过目标机变更确认。
+
+## 一键安装 Agent
+
+1. 填写 SSH 连接信息，或选择已保存凭据。
+2. 点击“测试连接并获取指纹”。
+3. 通过可信渠道核对返回的 SHA256 主机指纹。
+4. 勾选指纹确认。
+5. 阅读目标机配置变更清单并勾选同意。
+6. 点击“确认指纹并一键安装”。
+
+前端会在未确认时禁用安装按钮，后端也会拒绝缺少指纹或变更确认的请求。安装过程使用 SSH 执行预定义安装脚本，不会向 Agent 下发任意 Shell 命令。
+
+SSH 安装页面默认安装根目录为 `/opt/orbit-console`；手动安装脚本 `install_agent.sh` 的默认值为 `/usr/local`。最终 Agent 二进制位于 `<安装根目录>/bin/orbit-console-agent`。
+
+## 目标机变更范围
+
+安装脚本会：
+
+- 创建 `orbit-console` 系统用户和用户组。
+- 创建 `/var/lib/orbit-console-agent` 数据目录。
+- 对允许根目录递归配置访问 ACL，并为目录配置默认 ACL。
+- 安装 Agent 二进制。
+- 写入并启用 `orbit-console-agent.service` systemd 服务。
+- 以 `orbit-console` 服务账号运行 Agent，而不是 root。
+
+安装过程不会：
+
+- 跟随目录树中的符号链接。
+- 修改 SSH 或防火墙配置。
+- 自动安装系统软件包。
+- 通过项目 ACL 授予允许根目录之外的 Agent 文件访问权限。
+
+## 目录 ACL
+
+安装或修复权限前必须明确确认目标机变更。确认后，脚本对每个允许根目录执行等价于以下操作的 ACL 配置：
+
+```bash
+setfacl -R -P -m u:orbit-console:rwX -- /path/to/allowed-root
+find -P /path/to/allowed-root -type d \
+  -exec setfacl -m d:u:orbit-console:rwx -- {} +
+```
+
+效果：
+
+- `orbit-console` 可以读取和修改现有目录及文件。
+- 目录获得执行权限；`rwX` 只会给目录或原本可执行的文件添加执行位。
+- 默认 ACL 影响之后新建的目录和文件。
+- 只处理已配置的允许根目录，不修改文件系统根目录。
+- 不跟随目录树中的符号链接。
+
+安装完成后，脚本会以服务账号实际检查允许根目录是否可读、可写、可进入。
+
+如果个别文件因不可变属性、只读挂载或文件系统不支持 ACL 而失败，脚本会打印警告并继续；根目录不可访问时安装才会失败。此时应处理对应文件或挂载属性，或缩小允许根目录。
+
+### 修复已有主机权限
+
+1. 进入“主机管理 → 注册 / 安装”。
+2. 重新测试 SSH 连接并确认指纹。
+3. 阅读目录 ACL 变更清单并勾选同意。
+4. 点击“修复目录权限”。
+
+修复操作只更新当前允许根目录的 ACL，不会重装 Agent，也不会重启服务。修复接口本身不会轮换注册令牌。
+
+## 手动安装
+
+在控制台切换到“令牌与手动安装”，阅读并同意目标机变更后，获取安装命令和注册令牌。
+
+也可以下载并检查脚本后手动执行：
+
+```bash
+curl -fsSL https://console.example.com/install-agent.sh \
+  -o /tmp/orbit-console-install-agent.sh
+less /tmp/orbit-console-install-agent.sh
+sudo bash /tmp/orbit-console-install-agent.sh \
+  --confirm-changes \
+  --server https://console.example.com \
+  --token 'ENROLLMENT_TOKEN' \
+  --install-root /opt/orbit-console \
+  --allowed-root /srv/orbit-data
+rm -f /tmp/orbit-console-install-agent.sh
+```
+
+多个允许根目录需要重复添加 `--allowed-root`。自定义服务账号时添加 `--service-user USER`。安装脚本要求显式传入 `--confirm-changes`，否则不会修改目标机。
+
+只修复 ACL，不安装或重装 Agent：
+
+```bash
+sudo bash /tmp/orbit-console-install-agent.sh \
+  --confirm-changes \
+  --permissions-only \
+  --allowed-root /srv/orbit-data
+```
+
+## 文件操作
+
+Agent 在线后，可在主机详情的“文件”页执行：
+
+- 目录浏览
+- 文本查看与编辑
+- 上传与下载
+- 创建目录
+- 重命名
+- 删除
+
+所有路径都必须位于主机已配置的允许根目录内。控制端会通过 Agent 执行白名单文件命令，Agent 会再次进行路径边界检查。
+
+## 变更任务
+
+在“变更任务”页可以配置：
+
+- Cron 表达式与时区
+- 任务根目录
+- 一个或多个文件步骤
+- dry-run
+- 超时时间
+- 最大文件数和最大字节数
+- 遇到错误是否停止
+
+支持的步骤类型：
+
+| 步骤 | 说明 |
+| --- | --- |
+| `create_file` | 创建文件，可生成随机内容 |
+| `append_file` | 追加内容 |
+| `overwrite_file` | 覆盖内容 |
+| `create_dir` | 创建目录 |
+| `rename_file` | 重命名文件或目录 |
+| `delete_files` | 按模式删除文件 |
+
+路径支持 `{{timestamp}}`、`{{random}}` 和 `{{hostname}}` 模板。任务根目录必须是允许根目录本身或其子目录。
+
+在“执行记录”页查看运行状态、文件统计、步骤日志和错误；在“审计”页查看主机、凭据、安装和权限修复等管理操作。
+
+## 服务运维
+
+```bash
+systemctl status orbit-console-agent
+journalctl -u orbit-console-agent -n 100 --no-pager
+systemctl restart orbit-console-agent
+```
+
+Agent 状态默认保存在：
+
+```text
+/var/lib/orbit-console-agent/state.json
+```
+
+普通重启会使用已保存的注册信息恢复心跳，不会再次消耗一次性注册令牌。
+
+## 安全边界
+
+- Agent 只支持白名单文件命令和 `run_task`，不支持任意 Shell。
+- 路径保护会解析符号链接，防止通过链接或 `..` 越出允许根目录。
+- ACL 是文件访问授权机制，不是操作系统沙箱；服务账号仍具备操作系统用户权限。
+- 删除允许根目录前应同步回收对应 ACL，项目不会自动撤销已授予的权限。
+- 删除 SSH 凭据不会停止已经注册的 Agent；需要撤销 Agent 时，应删除对应主机或使其无法访问控制服务。

@@ -262,6 +262,12 @@ export interface WorkerInput {
   capabilities: string[];
 }
 
+export interface WorkerProvisionResult {
+  ok: boolean;
+  output?: string;
+  worker: Worker;
+}
+
 export interface Job {
   id: string;
   worker_id: number;

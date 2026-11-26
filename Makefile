@@ -17,3 +17,4 @@ test-worker:
 
 build-worker:
 	mvn -f workers/hadoop-worker/pom.xml package
+	install -m 0644 workers/hadoop-worker/target/hadoop-worker.jar bin/hadoop-worker.jar

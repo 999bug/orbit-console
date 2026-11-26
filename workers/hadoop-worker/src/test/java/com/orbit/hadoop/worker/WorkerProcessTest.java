@@ -47,13 +47,15 @@ class WorkerProcessTest {
     private ControlPlaneClient client;
     @Mock
     private KuduJobHandler handler;
+    @Mock
+    private WorkerCredentialStore credentialStore;
 
     @Test
     void enrollsHeartbeatsAndPollsUntilStopped() {
         WorkerProperties properties = properties();
         when(client.enroll(eq("enroll-token"), eq("worker-1"), eq(List.of("kudu")), any(WorkerInfo.class)))
                 .thenReturn(new EnrollmentResponse("7", "worker-token"));
-        WorkerProcess process = new WorkerProcess(properties, client, handler, clock(), duration -> true);
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
         when(client.nextJob("worker-token")).thenAnswer(invocation -> {
             process.stop();
             return Optional.empty();
@@ -66,12 +68,57 @@ class WorkerProcessTest {
         order.verify(client).heartbeat(eq("worker-token"), any(WorkerInfo.class));
         order.verify(client).nextJob("worker-token");
         verify(handler, never()).handle(any());
+        verify(credentialStore).save(properties.getServer(), "worker-1", "7", "worker-token");
+    }
+
+    @Test
+    void resumesPersistedCredentialsWithoutEnrollingAgain() {
+        WorkerProperties properties = properties();
+        properties.setServer("https://console.example.test");
+        when(credentialStore.load("https://console.example.test", "worker-1"))
+                .thenReturn(Optional.of(new WorkerCredentialStore.Credentials(
+                        "https://console.example.test", "worker-1", "7", "persisted-token")));
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
+        when(client.nextJob("persisted-token")).thenAnswer(invocation -> {
+            process.stop();
+            return Optional.empty();
+        });
+
+        process.run();
+
+        verify(client, never()).enroll(any(), any(), any(), any());
+        verify(client).heartbeat(eq("persisted-token"), any(WorkerInfo.class));
+        verify(client).nextJob("persisted-token");
+    }
+
+    @Test
+    void rejectedPersistedCredentialsFallBackToEnrollment() {
+        WorkerProperties properties = properties();
+        properties.setServer("https://console.example.test");
+        when(credentialStore.load("https://console.example.test", "worker-1"))
+                .thenReturn(Optional.of(new WorkerCredentialStore.Credentials(
+                        "https://console.example.test", "worker-1", "7", "rejected-token")));
+        doThrow(new ControlPlaneException("invalid worker credentials", 401, false))
+                .when(client).heartbeat(eq("rejected-token"), any(WorkerInfo.class));
+        when(client.enroll(eq("enroll-token"), eq("worker-1"), eq(List.of("kudu")), any(WorkerInfo.class)))
+                .thenReturn(new EnrollmentResponse("7", "new-worker-token"));
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
+        when(client.nextJob("new-worker-token")).thenAnswer(invocation -> {
+            process.stop();
+            return Optional.empty();
+        });
+
+        process.run();
+
+        verify(credentialStore).clear();
+        verify(client).enroll(eq("enroll-token"), eq("worker-1"), eq(List.of("kudu")), any(WorkerInfo.class));
+        verify(credentialStore).save("https://console.example.test", "worker-1", "7", "new-worker-token");
     }
 
     @Test
     void continuesPollingAfterEmptyResponse() {
         when(client.enroll(any(), any(), any(), any())).thenReturn(new EnrollmentResponse("7", "worker-token"));
-        WorkerProcess process = new WorkerProcess(properties(), client, handler);
+        WorkerProcess process = new WorkerProcess(properties(), client, handler, credentialStore);
         AtomicInteger polls = new AtomicInteger();
         when(client.nextJob("worker-token")).thenAnswer(invocation -> {
             if (polls.incrementAndGet() == 3) {
@@ -95,7 +142,7 @@ class WorkerProcessTest {
             polled.countDown();
             return Optional.empty();
         });
-        WorkerProcess process = new WorkerProcess(properties, client, handler);
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore);
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
             Future<?> execution = executor.submit(process::run);
@@ -118,7 +165,7 @@ class WorkerProcessTest {
         JobResult expected = JobResult.success(java.util.Map.of("ok", true), "dispatch-1");
         when(client.nextJob("worker-token")).thenReturn(Optional.of(job));
         when(handler.handle(job)).thenReturn(expected);
-        WorkerProcess process = new WorkerProcess(properties, client, handler, clock(), duration -> true);
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
         doAnswer(invocation -> {
             process.stop();
             return null;
@@ -136,7 +183,7 @@ class WorkerProcessTest {
         when(client.enroll(any(), any(), any(), any()))
                 .thenThrow(new ControlPlaneException("temporarily unavailable", 503, true))
                 .thenReturn(new EnrollmentResponse("7", "worker-token"));
-        WorkerProcess process = new WorkerProcess(properties, client, handler, clock(), duration -> true);
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
         when(client.nextJob("worker-token")).thenAnswer(invocation -> {
             process.stop();
             return Optional.empty();
@@ -151,7 +198,7 @@ class WorkerProcessTest {
     void retriesTransientPollingFailure() {
         WorkerProperties properties = properties();
         when(client.enroll(any(), any(), any(), any())).thenReturn(new EnrollmentResponse("7", "worker-token"));
-        WorkerProcess process = new WorkerProcess(properties, client, handler, clock(), duration -> true);
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
         when(client.nextJob("worker-token"))
                 .thenThrow(new ControlPlaneException("temporarily unavailable", 503, true))
                 .thenAnswer(invocation -> {
@@ -172,7 +219,7 @@ class WorkerProcessTest {
         JobResult result = JobResult.success(java.util.Map.of("ok", true), "dispatch-1");
         when(client.nextJob("worker-token")).thenReturn(Optional.of(job));
         when(handler.handle(job)).thenReturn(result);
-        WorkerProcess process = new WorkerProcess(properties, client, handler, clock(), duration -> true);
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
         doThrow(new ControlPlaneException("temporarily unavailable", 503, true))
                 .doAnswer(invocation -> {
                     process.stop();
@@ -192,7 +239,7 @@ class WorkerProcessTest {
         WorkerJob job = job();
         when(client.nextJob("worker-token")).thenReturn(Optional.of(job));
         when(handler.handle(job)).thenReturn(null);
-        WorkerProcess process = new WorkerProcess(properties, client, handler, clock(), duration -> true);
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
         doAnswer(invocation -> {
             JobResult result = invocation.getArgument(2);
             assertEquals("failed", result.status());
@@ -211,7 +258,7 @@ class WorkerProcessTest {
     void nonRetryableEnrollmentFailureStopsProcess() {
         when(client.enroll(any(), any(), any(), any()))
                 .thenThrow(new ControlPlaneException("invalid enrollment", 401, false));
-        WorkerProcess process = new WorkerProcess(properties(), client, handler, clock(), duration -> true);
+        WorkerProcess process = new WorkerProcess(properties(), client, handler, credentialStore, clock(), duration -> true);
 
         IllegalStateException error = assertThrows(IllegalStateException.class, process::run);
 
@@ -223,7 +270,7 @@ class WorkerProcessTest {
     void unsupportedCapabilityIsRejectedBeforeEnrollment() {
         WorkerProperties properties = properties();
         properties.setCapabilities(List.of("kudu", "hive"));
-        WorkerProcess process = new WorkerProcess(properties, client, handler, clock(), duration -> true);
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
 
         assertThrows(IllegalStateException.class, process::run);
 
@@ -234,7 +281,7 @@ class WorkerProcessTest {
     void interruptionStopsPollingAndPreservesInterruptFlag() {
         when(client.enroll(any(), any(), any(), any())).thenReturn(new EnrollmentResponse("7", "worker-token"));
         when(client.nextJob("worker-token")).thenReturn(Optional.empty());
-        WorkerProcess process = new WorkerProcess(properties(), client, handler, clock(), duration -> {
+        WorkerProcess process = new WorkerProcess(properties(), client, handler, credentialStore, clock(), duration -> {
             throw new InterruptedException("shutdown");
         });
 
@@ -251,6 +298,7 @@ class WorkerProcessTest {
     private static WorkerProperties properties() {
         WorkerProperties properties = new WorkerProperties();
         properties.setEnrollmentToken("enroll-token");
+        properties.setServer("https://console.example.test");
         properties.setName("worker-1");
         properties.setCapabilities(new java.util.ArrayList<>(List.of("kudu")));
         properties.setVersion("1.0.0");

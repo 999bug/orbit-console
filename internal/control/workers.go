@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"orbit-console/internal/shared"
 )
@@ -79,7 +80,7 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	request.Name = strings.TrimSpace(request.Name)
 	capabilities, err := normalizeCapabilities(request.Capabilities)
-	if err != nil || request.Name == "" || len(request.Name) > 100 {
+	if err != nil || !validWorkerName(request.Name) {
 		writeError(w, http.StatusBadRequest, "invalid worker settings")
 		return
 	}
@@ -144,6 +145,10 @@ func (s *Server) handleDeleteWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(user, r, "worker.delete", "worker", fmt.Sprint(id), nil)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func validWorkerName(name string) bool {
+	return name != "" && len(name) <= 100 && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
 func (s *Server) rotateWorkerEnrollmentToken(workerID int64) (string, error) {

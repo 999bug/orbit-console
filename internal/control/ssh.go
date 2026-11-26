@@ -36,6 +36,17 @@ func (s *Server) handleSSHTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "host not found")
 		return
 	}
+	s.testSSHConnection(w, r)
+}
+
+func (s *Server) handleGenericSSHTest(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAuth(w, r, "admin"); !ok {
+		return
+	}
+	s.testSSHConnection(w, r)
+}
+
+func (s *Server) testSSHConnection(w http.ResponseWriter, r *http.Request) {
 	var request sshRequest
 	if err := readJSON(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request")

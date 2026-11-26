@@ -11,6 +11,7 @@ public class WorkerProperties {
 
     private String server;
     private String enrollmentToken;
+    private String stateFile;
     private String name;
     private List<String> capabilities = new ArrayList<>(List.of("kudu"));
     private String version = "dev";
@@ -32,6 +33,14 @@ public class WorkerProperties {
 
     public void setEnrollmentToken(String enrollmentToken) {
         this.enrollmentToken = enrollmentToken;
+    }
+
+    public String getStateFile() {
+        return stateFile;
+    }
+
+    public void setStateFile(String stateFile) {
+        this.stateFile = stateFile;
     }
 
     public String getName() {

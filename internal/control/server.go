@@ -32,6 +32,7 @@ type Config struct {
 	AdminUsername string
 	AdminPassword string
 	AgentBinDir   string
+	WorkerJarPath string
 	Version       string
 }
 
@@ -69,6 +70,9 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if cfg.AgentBinDir == "" {
 		cfg.AgentBinDir = "./bin"
+	}
+	if cfg.WorkerJarPath == "" {
+		cfg.WorkerJarPath = filepath.Join(cfg.AgentBinDir, "hadoop-worker.jar")
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, err
@@ -142,6 +146,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/ssh-credentials", s.handleSSHCredentials)
 	mux.HandleFunc("POST /api/ssh-credentials", s.handleCreateSSHCredential)
 	mux.HandleFunc("DELETE /api/ssh-credentials/{id}", s.handleDeleteSSHCredential)
+	mux.HandleFunc("POST /api/ssh-test", s.handleGenericSSHTest)
 
 	mux.HandleFunc("GET /api/hosts/{id}/files", s.handleFileList)
 	mux.HandleFunc("POST /api/hosts/{id}/files/mkdir", s.handleFileMkdir)
@@ -170,6 +175,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/workers/{id}", s.handleDeleteWorker)
 	mux.HandleFunc("GET /api/workers/{id}/jobs", s.handleWorkerJobs)
 	mux.HandleFunc("POST /api/workers/{id}/jobs", s.handleWorkerJobs)
+	mux.HandleFunc("POST /api/workers/{id}/provision", s.handleProvisionWorker)
 
 	mux.HandleFunc("GET /api/clusters", s.handleClusters)
 	mux.HandleFunc("POST /api/clusters", s.handleCreateCluster)
@@ -185,6 +191,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/worker/heartbeat", s.handleWorkerHeartbeat)
 	mux.HandleFunc("GET /api/worker/jobs/next", s.handleWorkerNextJob)
 	mux.HandleFunc("POST /api/worker/jobs/{id}/result", s.handleWorkerJobResult)
+	mux.HandleFunc("GET /api/worker/download", s.handleWorkerDownload)
 
 	mux.HandleFunc("POST /api/agent/enroll", s.handleAgentEnroll)
 	mux.HandleFunc("POST /api/agent/heartbeat", s.handleAgentHeartbeat)
@@ -195,6 +202,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/agent/artifacts", s.handleAgentArtifactUpload)
 	mux.HandleFunc("GET /api/agent/download/{token}", s.handleAgentDownload)
 	mux.HandleFunc("GET /install-agent.sh", s.handleInstallScript)
+	mux.HandleFunc("GET /install-worker.sh", s.handleWorkerInstallScript)
 	mux.HandleFunc("/", s.handleSPA)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()

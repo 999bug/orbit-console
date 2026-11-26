@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -35,16 +36,19 @@ public class WorkerProcess {
     private final WorkerProperties properties;
     private final ControlPlaneClient client;
     private final KuduJobHandler handler;
+    private final WorkerCredentialStore credentialStore;
     private final Clock clock;
     private final Waiter waiter;
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final CountDownLatch stopLatch = new CountDownLatch(1);
 
     @Autowired
-    public WorkerProcess(WorkerProperties properties, ControlPlaneClient client, KuduJobHandler handler) {
+    public WorkerProcess(WorkerProperties properties, ControlPlaneClient client, KuduJobHandler handler,
+                         WorkerCredentialStore credentialStore) {
         this.properties = properties;
         this.client = client;
         this.handler = handler;
+        this.credentialStore = credentialStore;
         this.clock = Clock.systemUTC();
         this.waiter = this::awaitStop;
     }
@@ -54,10 +58,11 @@ public class WorkerProcess {
     }
 
     WorkerProcess(WorkerProperties properties, ControlPlaneClient client, KuduJobHandler handler,
-                  Clock clock, Waiter waiter) {
+                  WorkerCredentialStore credentialStore, Clock clock, Waiter waiter) {
         this.properties = properties;
         this.client = client;
         this.handler = handler;
+        this.credentialStore = credentialStore;
         this.clock = clock;
         this.waiter = waiter;
     }
@@ -65,11 +70,9 @@ public class WorkerProcess {
     public void run() {
         Settings settings = validateSettings();
         WorkerInfo info = WorkerInfo.detect(settings.version());
-        EnrollmentResponse enrollment = enrollWithRetry(settings, info);
-        String workerToken = enrollment.workerToken();
-        log.info("worker enrolled: id={} name={}", enrollment.workerId(), settings.name());
+        String workerToken = resumeOrEnroll(settings, info);
+        log.info("worker ready: name={}", settings.name());
 
-        heartbeatWithRetry(workerToken, info);
         Instant nextHeartbeat = clock.instant().plus(HEARTBEAT_INTERVAL);
         Duration backoff = settings.pollInterval();
         while (running.get()) {
@@ -118,6 +121,29 @@ public class WorkerProcess {
             return JobResult.failure(new WorkerError("INTERNAL", "worker could not execute the job", false),
                     job.dispatchToken());
         }
+    }
+
+    private String resumeOrEnroll(Settings settings, WorkerInfo info) {
+        Optional<WorkerCredentialStore.Credentials> stored = credentialStore.load(settings.server(), settings.name());
+        if (stored.isPresent()) {
+            String token = stored.get().workerToken();
+            try {
+                heartbeatWithRetry(token, info);
+                log.info("resumed worker credentials: id={} name={}", stored.get().workerId(), settings.name());
+                return token;
+            } catch (IllegalStateException error) {
+                if (!(error.getCause() instanceof ControlPlaneException failure)
+                        || failure.getStatusCode() != 401 && failure.getStatusCode() != 403) {
+                    throw error;
+                }
+                credentialStore.clear();
+                log.warn("stored worker credentials were rejected; attempting enrollment");
+            }
+        }
+        EnrollmentResponse enrollment = enrollWithRetry(settings, info);
+        credentialStore.save(settings.server(), settings.name(), enrollment.workerId(), enrollment.workerToken());
+        heartbeatWithRetry(enrollment.workerToken(), info);
+        return enrollment.workerToken();
     }
 
     private EnrollmentResponse enrollWithRetry(Settings settings, WorkerInfo info) {
@@ -229,7 +255,7 @@ public class WorkerProcess {
         if (capabilities.isEmpty()) {
             throw new IllegalStateException("ORBIT_WORKER_CAPABILITIES must include kudu");
         }
-        return new Settings(properties.getEnrollmentToken().trim(), name, new ArrayList<>(capabilities),
+        return new Settings(properties.getServer(), properties.getEnrollmentToken().trim(), name, new ArrayList<>(capabilities),
                 properties.getVersion(), properties.getPollInterval());
     }
 
@@ -239,7 +265,7 @@ public class WorkerProcess {
         stopLatch.countDown();
     }
 
-    private record Settings(String enrollmentToken, String name, List<String> capabilities, String version,
+    private record Settings(String server, String enrollmentToken, String name, List<String> capabilities, String version,
                             Duration pollInterval) {
     }
 

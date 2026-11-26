@@ -16,7 +16,8 @@ class WorkerContextTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withUserConfiguration(TestConfiguration.class, WorkerJacksonConfig.class,
-                    KuduRuntimeFactory.class, KuduJobHandler.class, ControlPlaneClient.class, WorkerProcess.class);
+                    KuduRuntimeFactory.class, KuduJobHandler.class, ControlPlaneClient.class,
+                    WorkerCredentialStore.class, WorkerProcess.class);
 
     @Test
     void wiresWorkerComponentsWithoutStartingCommandLineRunner() {

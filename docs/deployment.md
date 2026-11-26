@@ -1,0 +1,284 @@
+# 部署
+
+本文介绍 Orbit Console 的构建、启动、配置和生产部署方式。
+
+- [环境要求](#环境要求)
+- [获取源码](#获取源码)
+- [构建](#构建)
+- [启动](#启动)
+- [配置](#配置)
+- [远程 Agent 与网络可达性](#远程-agent-与网络可达性)
+- [systemd 部署](#systemd-部署)
+- [HTTPS 与生产检查](#https-与生产检查)
+
+## 环境要求
+
+| 组件 | 要求 |
+| --- | --- |
+| 控制服务 | Go 1.24+ |
+| 管理端 | Node.js 22 LTS+、npm |
+| Windows 一键启动 | Windows PowerShell、Go、Node.js、npm |
+| Linux Agent 目标主机 | Linux、Bash、systemd、`curl` |
+| 目录 ACL | `setfacl`，通常由 `acl` 软件包提供 |
+| Kudu Worker 构建机 | JDK 17+、Maven |
+| Kudu Worker 目标主机 | Java 17+、`curl`、systemd |
+
+控制服务可运行在 Windows 和 Linux 上。当前构建脚本生成 Windows amd64、Linux amd64 和 Linux arm64 的控制服务与 Agent，不生成 macOS 二进制。
+
+## 获取源码
+
+```bash
+git clone https://github.com/999bug/orbit-console.git
+cd orbit-console
+```
+
+## 构建
+
+### 完整构建
+
+Linux、Git Bash 或其他可运行 Bash 的环境：
+
+```bash
+make build
+```
+
+等价于：
+
+```bash
+bash scripts/build-all.sh
+```
+
+脚本会安装前端依赖、构建管理端，并生成以下二进制：
+
+```text
+bin/orbit-console-control-windows-amd64.exe
+bin/orbit-console-agent-windows-amd64.exe
+bin/orbit-console-control-linux-amd64
+bin/orbit-console-control-linux-arm64
+bin/orbit-console-agent-linux-amd64
+bin/orbit-console-agent-linux-arm64
+```
+
+Windows PowerShell：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-all.ps1
+```
+
+### 当前平台构建
+
+```bash
+make build-control
+make build-agent
+```
+
+### Kudu Worker
+
+Worker 不属于默认构建产物，需要单独构建：
+
+```bash
+make build-worker
+```
+
+没有 `make` 时可执行：
+
+```bash
+mvn -f workers/hadoop-worker/pom.xml package
+mkdir -p bin
+cp workers/hadoop-worker/target/hadoop-worker.jar bin/hadoop-worker.jar
+```
+
+控制服务默认从 `<agent-bin-dir>/hadoop-worker.jar` 读取 Worker JAR，也可通过 `-worker-jar` 或 `ORBITCONSOLE_WORKER_JAR` 指定。JAR 不存在或为空时，Worker 部署接口会返回 `503`。
+
+## 启动
+
+### Windows 一键启动
+
+```bat
+start.bat
+```
+
+脚本会：
+
+1. 检查 PowerShell、Go、Node.js 和 npm。
+2. 安装前端依赖并构建管理端。
+3. 构建 Windows 控制服务和 Linux Agent。
+4. 将新控制端写入 `.new.exe`，构建成功后再替换正式文件。
+5. 仅停止从同一项目目录启动的旧版 Orbit Console 进程。
+6. 启动最新版本。
+
+构建失败时，正在运行的旧服务不会被停止。可选 Worker 不包含在一键启动中。
+
+### Linux 启动
+
+先完成构建，再执行：
+
+```bash
+chmod +x start.sh
+./start.sh
+```
+
+`start.sh` 不会自动构建或重启已有进程。
+
+### 直接运行控制服务
+
+Windows：
+
+```powershell
+.\bin\orbit-console-control-windows-amd64.exe `
+  -listen :8080 `
+  -public-url http://127.0.0.1:8080 `
+  -data-dir .\data `
+  -agent-bin-dir .\bin `
+  -admin-username admin `
+  -admin-password 'change-me'
+```
+
+Linux：
+
+```bash
+./bin/orbit-console-control-linux-amd64 \
+  -listen :8080 \
+  -public-url https://console.example.com \
+  -data-dir /var/lib/orbit-console \
+  -agent-bin-dir /opt/orbit-console/bin \
+  -admin-username admin \
+  -admin-password 'change-me'
+```
+
+生产环境不要将示例密码写入脚本或版本库，应使用受限权限的环境文件或密钥管理方式。
+
+### 健康检查
+
+```bash
+curl -fsS http://127.0.0.1:8080/api/health
+```
+
+正常响应：
+
+```json
+{"status":"ok"}
+```
+
+## 配置
+
+命令行参数的优先级高于同名环境变量。
+
+| 参数 | 环境变量 | 直接运行默认值 | 说明 |
+| --- | --- | --- | --- |
+| `-listen` | `ORBITCONSOLE_LISTEN` | `:8080` | HTTP 监听地址；启动脚本默认 `127.0.0.1:8080` |
+| `-public-url` | `ORBITCONSOLE_PUBLIC_URL` | `http://localhost:8080` | Agent 和 Worker 访问控制服务的地址；启动脚本默认 `http://127.0.0.1:8080` |
+| `-data-dir` | `ORBITCONSOLE_DATA_DIR` | `./data` | SQLite 数据目录 |
+| `-agent-bin-dir` | `ORBITCONSOLE_AGENT_BIN_DIR` | `./bin` | Linux Agent 二进制目录 |
+| `-worker-jar` | `ORBITCONSOLE_WORKER_JAR` | `<agent-bin-dir>/hadoop-worker.jar` | Kudu Worker JAR 路径 |
+| `-admin-username` | `ORBITCONSOLE_ADMIN_USERNAME` | `admin` | 初始管理员用户名 |
+| `-admin-password` | `ORBITCONSOLE_ADMIN_PASSWORD` | 空 | 初始管理员密码；为空时首次启动生成随机密码 |
+| `-version` | 无 | `dev` | 构建版本标识 |
+
+初始管理员只在数据库没有任何用户时创建。后续修改用户名或密码不会重置已有账号。
+
+## 远程 Agent 与网络可达性
+
+`public-url` 必须是**目标 Linux 主机能够访问到的控制服务地址**。Agent 安装脚本、Agent 二进制下载、注册、心跳和结果上报都会使用该地址。
+
+启动脚本默认只监听回环地址，适合本机管理。远程安装时使用 LAN 模式：
+
+Windows：
+
+```bat
+start.bat --lan 192.168.1.10
+```
+
+Linux：
+
+```bash
+./start.sh --lan 192.168.1.10
+```
+
+`--lan` 会设置：
+
+```text
+ORBITCONSOLE_LISTEN=0.0.0.0:8080
+ORBITCONSOLE_PUBLIC_URL=http://192.168.1.10:8080
+```
+
+地址必须是控制机的 IP 或域名，不是被管理 Linux 主机的地址。`--lan` 会监听所有 IPv4 接口，生产环境应配合防火墙限制来源，并通过 HTTPS 反向代理暴露服务。
+
+在目标主机验证：
+
+```bash
+curl -I http://192.168.1.10:8080/install-agent.sh
+```
+
+返回 `200` 后，再在控制台执行 Agent 安装。Windows 防火墙需要允许目标主机访问 TCP 8080。
+
+## systemd 部署
+
+以下示例使用 `/opt/orbit-console` 存放二进制，使用 `/var/lib/orbit-console` 保存数据。
+
+### 1. 创建服务账号和目录
+
+```bash
+sudo groupadd --system orbit-console
+sudo useradd --system --gid orbit-console \
+  --home-dir /var/lib/orbit-console \
+  --shell /usr/sbin/nologin orbit-console
+sudo install -d -o orbit-console -g orbit-console \
+  /var/lib/orbit-console /opt/orbit-console/bin
+```
+
+### 2. 安装二进制
+
+```bash
+sudo install -m 0755 bin/orbit-console-control-linux-amd64 \
+  /opt/orbit-console/orbit-console-control
+sudo install -m 0755 bin/orbit-console-agent-linux-amd64 \
+  /opt/orbit-console/bin/orbit-console-agent-linux-amd64
+sudo install -m 0755 bin/orbit-console-agent-linux-arm64 \
+  /opt/orbit-console/bin/orbit-console-agent-linux-arm64
+sudo cp configs/orbit-console.service /etc/systemd/system/
+```
+
+ARM64 控制机应将控制服务二进制替换为 `orbit-console-control-linux-arm64`。
+
+### 3. 配置环境文件
+
+```bash
+sudo install -m 0600 /dev/null /etc/orbit-console.env
+sudoedit /etc/orbit-console.env
+```
+
+填写：
+
+```bash
+ORBITCONSOLE_PUBLIC_URL=https://console.example.com
+ORBITCONSOLE_ADMIN_USERNAME=admin
+ORBITCONSOLE_ADMIN_PASSWORD=replace-with-a-strong-password
+```
+
+`configs/orbit-console.service` 的 `ExecStart` 已显式包含 `-listen`、`-data-dir` 和 `-agent-bin-dir`。如需修改这三项，应直接编辑 service 文件；仅设置同名环境变量不会覆盖命令行参数。
+
+仅修改 `/etc/orbit-console.env` 后，执行 `sudo systemctl restart orbit-console` 即可生效；修改 service 文件时，需要先执行 `sudo systemctl daemon-reload`，再重启服务。
+
+### 4. 启动服务
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now orbit-console
+sudo systemctl status orbit-console
+```
+
+查看日志：
+
+```bash
+journalctl -u orbit-console -n 100 --no-pager
+```
+
+## HTTPS 与生产检查
+
+- 使用 HTTPS 反向代理，并将 `public-url` 配置为外部访问地址。
+- 限制 8080 端口来源，只允许管理员网络和目标 Agent 网络访问。
+- 保护 `/var/lib/orbit-console` 或自定义数据目录；其中包含数据库和加密材料。
+- 为初始管理员设置强密码，不要长期保留在命令行历史中。
+- 定期备份 SQLite 数据目录，并验证恢复流程。
+- 只为 Agent 配置确实需要管理的目录，并定期回收不再使用的 ACL。

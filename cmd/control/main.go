@@ -15,6 +15,7 @@ func main() {
 	adminUsername := flag.String("admin-username", env("ORBITCONSOLE_ADMIN_USERNAME", "admin"), "initial admin username")
 	adminPassword := flag.String("admin-password", os.Getenv("ORBITCONSOLE_ADMIN_PASSWORD"), "initial admin password")
 	agentBinDir := flag.String("agent-bin-dir", env("ORBITCONSOLE_AGENT_BIN_DIR", "./bin"), "directory containing Linux agent binaries")
+	workerJar := flag.String("worker-jar", env("ORBITCONSOLE_WORKER_JAR", ""), "Hadoop Worker JAR path (default: <agent-bin-dir>/hadoop-worker.jar)")
 	version := flag.String("version", "dev", "build version")
 	flag.Parse()
 
@@ -25,6 +26,7 @@ func main() {
 		AdminUsername: *adminUsername,
 		AdminPassword: *adminPassword,
 		AgentBinDir:   *agentBinDir,
+		WorkerJarPath: *workerJar,
 		Version:       *version,
 	})
 	if err != nil {

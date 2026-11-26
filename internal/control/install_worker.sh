@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SERVER=""
+TOKEN=""
+WORKER_NAME=""
+WORKER_ID=""
+INSTALL_ROOT="/opt/orbit-console"
+DATA_ROOT="/var/lib/orbit-console-worker"
+SERVICE_USER="orbit-worker"
+CHANGES_CONFIRMED=false
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --confirm-changes) CHANGES_CONFIRMED=true; shift ;;
+    --server) SERVER="${2:-}"; shift 2 ;;
+    --token) TOKEN="${2:-}"; shift 2 ;;
+    --name) WORKER_NAME="${2:-}"; shift 2 ;;
+    --worker-id) WORKER_ID="${2:-}"; shift 2 ;;
+    --install-root) INSTALL_ROOT="${2:-}"; shift 2 ;;
+    --data-root) DATA_ROOT="${2:-}"; shift 2 ;;
+    --service-user) SERVICE_USER="${2:-}"; shift 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+if [[ "$(id -u)" -ne 0 ]]; then
+  echo "run this installer as root or with sudo" >&2
+  exit 2
+fi
+if [[ "$CHANGES_CONFIRMED" != true ]]; then
+  echo "target machine changes require explicit confirmation; re-run with --confirm-changes" >&2
+  exit 2
+fi
+if [[ -z "$SERVER" || -z "$TOKEN" || -z "$WORKER_NAME" || ! "$WORKER_ID" =~ ^[0-9]+$ ]]; then
+  echo "usage: install-worker.sh --confirm-changes --server URL --token TOKEN --name NAME --worker-id ID [--install-root PATH]" >&2
+  exit 2
+fi
+if [[ "$SERVER" != http://* && "$SERVER" != https://* || "$SERVER" == *$'\n'* || "$WORKER_NAME" == *$'\n'* ]]; then
+  echo "server must be an HTTP(S) URL and worker settings must not contain newlines" >&2
+  exit 2
+fi
+if [[ "$INSTALL_ROOT" != /* || "$DATA_ROOT" != /* || "$INSTALL_ROOT" == *$'\n'* || "$DATA_ROOT" == *$'\n'* ]]; then
+  echo "install and data roots must be absolute Linux paths without newlines" >&2
+  exit 2
+fi
+for command in systemctl curl getent groupadd useradd install mktemp; do
+  if ! command -v "$command" >/dev/null 2>&1; then
+    echo "$command is required; install systemd, curl and Java 17 or newer before retrying" >&2
+    exit 2
+  fi
+done
+
+java_candidates=()
+declare -A seen_java_candidates=()
+add_java_candidate() {
+  local candidate="$1"
+  [[ -x "$candidate" ]] || return 0
+  if [[ -z "${seen_java_candidates[$candidate]:-}" ]]; then
+    seen_java_candidates["$candidate"]=1
+    java_candidates+=("$candidate")
+  fi
+}
+
+if [[ -n "${JAVA_HOME:-}" ]]; then
+  add_java_candidate "$JAVA_HOME/bin/java"
+fi
+java_on_path="$(command -v java || true)"
+if [[ -n "$java_on_path" ]]; then
+  add_java_candidate "$java_on_path"
+fi
+shopt -s nullglob
+for candidate in /usr/lib/jvm/*/bin/java /usr/java/*/bin/java /opt/*/bin/java /usr/local/openjdk-*/bin/java; do
+  add_java_candidate "$candidate"
+done
+shopt -u nullglob
+
+JAVA_BIN=""
+JAVA_MAJOR=0
+if (( ${#java_candidates[@]} > 0 )); then
+  for candidate in "${java_candidates[@]}"; do
+    version_output="$("$candidate" -version 2>&1)" || continue
+    if [[ "$version_output" =~ \"([0-9]+)(\.[0-9]+)? ]]; then
+      major="${BASH_REMATCH[1]}"
+      minor="${BASH_REMATCH[2]:-}"
+      if [[ "$major" == 1 && -n "$minor" ]]; then
+        major="${minor#.}"
+      fi
+    elif [[ "$version_output" =~ openjdk[[:space:]]+([0-9]+) ]]; then
+      major="${BASH_REMATCH[1]}"
+    else
+      continue
+    fi
+    if (( major > JAVA_MAJOR )); then
+      JAVA_BIN="$candidate"
+      JAVA_MAJOR="$major"
+    fi
+  done
+fi
+if (( JAVA_MAJOR < 17 )); then
+  echo "Java 17 or newer is required; checked: ${java_candidates[*]:-none}" >&2
+  exit 2
+fi
+printf 'Using Java %s: %s\n' "$JAVA_MAJOR" "$JAVA_BIN"
+
+SERVER="${SERVER%/}"
+JAR_PATH="$INSTALL_ROOT/lib/hadoop-worker.jar"
+INSTANCE_DIR="$DATA_ROOT/$WORKER_ID"
+STATE_FILE="$INSTANCE_DIR/worker-state.json"
+ENV_DIR="/etc/orbit-console"
+ENV_FILE="$ENV_DIR/worker-$WORKER_ID.env"
+SERVICE="orbit-console-worker@$WORKER_ID.service"
+DOWNLOAD_URL="$SERVER/api/worker/download?token=$TOKEN"
+
+if ! getent group "$SERVICE_USER" >/dev/null 2>&1; then
+  groupadd --system "$SERVICE_USER"
+fi
+if ! id "$SERVICE_USER" >/dev/null 2>&1; then
+  useradd --system --gid "$SERVICE_USER" --home-dir "$DATA_ROOT" --shell /usr/sbin/nologin "$SERVICE_USER"
+fi
+install -d -m 0755 "$INSTALL_ROOT" "$INSTALL_ROOT/lib" "$ENV_DIR"
+install -d -m 0750 -o root -g "$SERVICE_USER" "$DATA_ROOT"
+install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" "$INSTANCE_DIR"
+
+TMP_JAR="$(mktemp)"
+trap 'rm -f "$TMP_JAR"' EXIT
+curl --fail --location --silent --show-error "$DOWNLOAD_URL" -o "$TMP_JAR"
+if [[ ! -s "$TMP_JAR" ]]; then
+  echo "downloaded Worker JAR is empty" >&2
+  exit 1
+fi
+install -m 0644 "$TMP_JAR" "$JAR_PATH"
+rm -f "$TMP_JAR"
+
+escape_unit() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//%/%%}"
+  printf '%s' "$value"
+}
+
+cat > "$ENV_FILE" <<EOF
+ORBIT_WORKER_SERVER="$(escape_unit "$SERVER")"
+ORBIT_WORKER_ENROLLMENT_TOKEN="$(escape_unit "$TOKEN")"
+ORBIT_WORKER_NAME="$(escape_unit "$WORKER_NAME")"
+ORBIT_WORKER_CAPABILITIES="kudu"
+ORBIT_WORKER_STATE_FILE="$(escape_unit "$STATE_FILE")"
+EOF
+chmod 0600 "$ENV_FILE"
+
+cat > /etc/systemd/system/orbit-console-worker@.service <<EOF
+[Unit]
+Description=Orbit Console Hadoop Worker (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$SERVICE_USER
+Group=$SERVICE_USER
+EnvironmentFile=/etc/orbit-console/worker-%i.env
+WorkingDirectory="$(escape_unit "$INSTANCE_DIR")"
+ExecStart="$(escape_unit "$JAVA_BIN")" -jar "$(escape_unit "$JAR_PATH")"
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths="$(escape_unit "$INSTANCE_DIR")"
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+rm -f "$STATE_FILE"
+systemctl enable "$SERVICE" >/dev/null
+systemctl restart "$SERVICE"
+
+for ((attempt = 1; attempt <= 60; attempt++)); do
+  if ! systemctl is-active --quiet "$SERVICE"; then
+    echo "Worker service failed to start; recent logs:" >&2
+    systemctl status "$SERVICE" --no-pager --lines 20 >&2 || true
+    journalctl -u "$SERVICE" --no-pager --lines 30 >&2 || true
+    exit 1
+  fi
+  if [[ -s "$STATE_FILE" ]]; then
+    echo "Orbit Console Worker registered and started."
+    echo "Service: systemctl status $SERVICE"
+    exit 0
+  fi
+  sleep 1
+done
+
+echo "Worker service did not persist registration credentials within 60 seconds; recent logs:" >&2
+journalctl -u "$SERVICE" --no-pager --lines 30 >&2 || true
+exit 1
