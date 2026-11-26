@@ -1,0 +1,19 @@
+[Unit]
+Description=Orbit Console Control Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orbit-console
+Group=orbit-console
+WorkingDirectory=/opt/orbit-console
+EnvironmentFile=-/etc/orbit-console.env
+ExecStart=/opt/orbit-console/orbit-console-control -listen :8080 -data-dir /var/lib/orbit-console -agent-bin-dir /opt/orbit-console/bin
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

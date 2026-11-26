@@ -1,0 +1,234 @@
+package control
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+type sshRequest struct {
+	CredentialID         int64  `json:"credential_id,omitempty"`
+	Address              string `json:"address"`
+	Port                 int    `json:"port"`
+	Username             string `json:"username"`
+	Password             string `json:"password"`
+	PrivateKey           string `json:"private_key"`
+	PrivateKeyPassphrase string `json:"private_key_passphrase"`
+	Fingerprint          string `json:"fingerprint"`
+	SudoPassword         string `json:"sudo_password"`
+	InstallRoot          string `json:"install_root"`
+}
+
+func (s *Server) handleSSHTest(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAuth(w, r, "admin"); !ok {
+		return
+	}
+	if _, err := s.hostByID(pathID(r, "id")); err != nil {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	var request sshRequest
+	if err := readJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	if err := s.applySSHCredential(&request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	response, err := inspectSSH(r.Context(), request)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleProvision(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireAuth(w, r, "admin")
+	if !ok {
+		return
+	}
+	hostID := pathID(r, "id")
+	host, err := s.hostByID(hostID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	var request sshRequest
+	if err := readJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	if err := s.applySSHCredential(&request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if request.Fingerprint == "" {
+		writeError(w, http.StatusBadRequest, "fingerprint confirmation is required")
+		return
+	}
+	client, _, err := dialSSH(request, request.Fingerprint)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	defer client.Close()
+	token, err := s.rotateEnrollmentToken(hostID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create enrollment token")
+		return
+	}
+	server := strings.TrimRight(s.cfg.PublicURL, "/")
+	scriptURL := server + "/install-agent.sh"
+	installRoot := request.InstallRoot
+	if installRoot == "" {
+		installRoot = "/usr/local"
+	}
+	remoteCommand := fmt.Sprintf(`set -e
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+curl --fail --location --silent --show-error %s -o "$tmp"
+chmod 0700 "$tmp"
+`, shellQuote(scriptURL))
+	args := fmt.Sprintf(`bash "$tmp" --server %s --token %s --install-root %s`, shellQuote(server), shellQuote(token), shellQuote(installRoot))
+	if request.SudoPassword != "" {
+		encoded := base64.StdEncoding.EncodeToString([]byte(request.SudoPassword))
+		remoteCommand += fmt.Sprintf(`printf '%%s' %s | base64 -d | sudo -S -p '' %s`, shellQuote(encoded), args)
+	} else {
+		remoteCommand += fmt.Sprintf(`if [ "$(id -u)" -eq 0 ]; then %s; else sudo -n %s; fi`, args, args)
+	}
+	output, runErr := runSSHCommand(r.Context(), client, remoteCommand, 5*time.Minute)
+	if runErr != nil {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("agent installation failed: %s", strings.TrimSpace(string(output))))
+		return
+	}
+	s.audit(user, r, "host.provision", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": request.Address})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": string(output), "enrollment_token": token})
+}
+
+func (s *Server) applySSHCredential(request *sshRequest) error {
+	if request.CredentialID <= 0 {
+		return nil
+	}
+	credential, err := s.credentialByID(request.CredentialID)
+	if err != nil {
+		return fmt.Errorf("failed to load SSH credential")
+	}
+	request.Username = credential.Username
+	request.Password = credential.Password
+	request.SudoPassword = credential.SudoPassword
+	request.PrivateKey = ""
+	request.PrivateKeyPassphrase = ""
+	if request.Port <= 0 {
+		request.Port = credential.Port
+	}
+	return nil
+}
+
+func inspectSSH(parent context.Context, request sshRequest) (map[string]string, error) {
+	client, fingerprint, err := dialSSH(request, "")
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	output, err := runSSHCommand(parent, client, "printf '%s\\n' \"$(uname -s)\" \"$(uname -m)\" \"$(hostname)\"", 30*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("SSH connected but remote command failed")
+	}
+	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	response := map[string]string{"fingerprint": fingerprint, "os": "linux", "arch": "unknown", "hostname": ""}
+	if len(lines) > 0 {
+		response["os"] = strings.ToLower(lines[0])
+	}
+	if len(lines) > 1 {
+		response["arch"] = lines[1]
+	}
+	if len(lines) > 2 {
+		response["hostname"] = lines[2]
+	}
+	return response, nil
+}
+
+func runSSHCommand(parent context.Context, client *ssh.Client, command string, timeout time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	session, err := client.NewSession()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create SSH session: %w", err)
+	}
+	var output bytes.Buffer
+	session.Stdout = &output
+	session.Stderr = &output
+	if err := session.Start(command); err != nil {
+		session.Close()
+		return nil, fmt.Errorf("failed to start SSH command: %w", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- session.Wait() }()
+	select {
+	case err := <-done:
+		return output.Bytes(), err
+	case <-ctx.Done():
+		_ = session.Close()
+		<-done
+		return nil, fmt.Errorf("SSH command timed out: %w", ctx.Err())
+	}
+}
+
+func dialSSH(request sshRequest, expectedFingerprint string) (*ssh.Client, string, error) {
+	if strings.TrimSpace(request.Address) == "" || strings.TrimSpace(request.Username) == "" {
+		return nil, "", fmt.Errorf("address and username are required")
+	}
+	if request.Port <= 0 {
+		request.Port = 22
+	}
+	auth := make([]ssh.AuthMethod, 0, 2)
+	if request.Password != "" {
+		auth = append(auth, ssh.Password(request.Password))
+	}
+	if strings.TrimSpace(request.PrivateKey) != "" {
+		var signer ssh.Signer
+		var err error
+		if request.PrivateKeyPassphrase != "" {
+			signer, err = ssh.ParsePrivateKeyWithPassphrase([]byte(request.PrivateKey), []byte(request.PrivateKeyPassphrase))
+		} else {
+			signer, err = ssh.ParsePrivateKey([]byte(request.PrivateKey))
+		}
+		if err != nil {
+			return nil, "", fmt.Errorf("invalid private key")
+		}
+		auth = append(auth, ssh.PublicKeys(signer))
+	}
+	if len(auth) == 0 {
+		return nil, "", fmt.Errorf("password or private key is required")
+	}
+	fingerprint := ""
+	config := &ssh.ClientConfig{
+		User:    request.Username,
+		Auth:    auth,
+		Timeout: 10 * time.Second,
+		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			sum := sha256.Sum256(key.Marshal())
+			fingerprint = "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
+			if expectedFingerprint != "" && fingerprint != expectedFingerprint {
+				return fmt.Errorf("host key fingerprint mismatch")
+			}
+			return nil
+		},
+	}
+	address := net.JoinHostPort(strings.Trim(request.Address, "[]"), fmt.Sprint(request.Port))
+	client, err := ssh.Dial("tcp", address, config)
+	if err != nil {
+		return nil, "", fmt.Errorf("SSH connection failed: %w", err)
+	}
+	return client, fingerprint, nil
+}

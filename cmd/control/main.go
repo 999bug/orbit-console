@@ -1,0 +1,44 @@
+package main
+
+import (
+	"flag"
+	"log"
+	"os"
+
+	"orbit-console/internal/control"
+)
+
+func main() {
+	listen := flag.String("listen", env("ORBITCONSOLE_LISTEN", ":8080"), "HTTP listen address")
+	dataDir := flag.String("data-dir", env("ORBITCONSOLE_DATA_DIR", "./data"), "data directory")
+	publicURL := flag.String("public-url", env("ORBITCONSOLE_PUBLIC_URL", "http://localhost:8080"), "public URL used by agents")
+	adminUsername := flag.String("admin-username", env("ORBITCONSOLE_ADMIN_USERNAME", "admin"), "initial admin username")
+	adminPassword := flag.String("admin-password", os.Getenv("ORBITCONSOLE_ADMIN_PASSWORD"), "initial admin password")
+	agentBinDir := flag.String("agent-bin-dir", env("ORBITCONSOLE_AGENT_BIN_DIR", "./bin"), "directory containing Linux agent binaries")
+	version := flag.String("version", "dev", "build version")
+	flag.Parse()
+
+	server, err := control.NewServer(control.Config{
+		Listen:        *listen,
+		DataDir:       *dataDir,
+		PublicURL:     *publicURL,
+		AdminUsername: *adminUsername,
+		AdminPassword: *adminPassword,
+		AgentBinDir:   *agentBinDir,
+		Version:       *version,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer server.Close()
+	if err := server.ListenAndServe(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func env(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}

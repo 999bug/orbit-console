@@ -1,0 +1,14 @@
+data/
+bin/
+web/node_modules/
+web/dist/
+internal/control/web/dist/*
+!internal/control/web/dist/index.html
+*.exe
+*.db
+*.db-shm
+*.db-wal
+agent-state.json
+pending-results.json
+tests/.tmp-control/
+.env

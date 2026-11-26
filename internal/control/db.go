@@ -1,0 +1,287 @@
+package control
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"golang.org/x/crypto/bcrypt"
+	_ "modernc.org/sqlite"
+)
+
+func openDatabase(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	for _, statement := range []string{
+		`PRAGMA foreign_keys = ON`,
+		`PRAGMA journal_mode = WAL`,
+		`PRAGMA busy_timeout = 5000`,
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	_ = os.Chmod(path, 0o600)
+	return db, nil
+}
+
+func migrate(db *sql.DB) error {
+	statements := []string{
+		`CREATE TABLE IF NOT EXISTS users (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			username TEXT NOT NULL UNIQUE,
+			password_hash TEXT NOT NULL,
+			role TEXT NOT NULL DEFAULT 'admin',
+			session_version INTEGER NOT NULL DEFAULT 0,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS hosts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			allowed_roots TEXT NOT NULL DEFAULT '[]',
+			status TEXT NOT NULL DEFAULT 'offline',
+			last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			agent_version TEXT NOT NULL DEFAULT '',
+			os TEXT NOT NULL DEFAULT '',
+			arch TEXT NOT NULL DEFAULT '',
+			hostname TEXT NOT NULL DEFAULT '',
+			enrollment_token_hash TEXT NOT NULL DEFAULT '',
+			enrollment_expires_at DATETIME,
+			enrollment_used_at DATETIME,
+			agent_token_hash TEXT NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS change_tasks (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			cron TEXT NOT NULL,
+			timezone TEXT NOT NULL,
+			root TEXT NOT NULL,
+			steps TEXT NOT NULL DEFAULT '[]',
+			enabled INTEGER NOT NULL DEFAULT 1,
+			dry_run INTEGER NOT NULL DEFAULT 0,
+			stop_on_error INTEGER NOT NULL DEFAULT 1,
+			timeout_seconds INTEGER NOT NULL DEFAULT 300,
+			max_files INTEGER NOT NULL DEFAULT 100,
+			max_bytes INTEGER NOT NULL DEFAULT 1073741824,
+			version INTEGER NOT NULL DEFAULT 1,
+			next_run_at DATETIME,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS commands (
+			id TEXT PRIMARY KEY,
+			host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+			type TEXT NOT NULL,
+			payload TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'pending',
+			dispatched_at DATETIME,
+			lease_expires_at DATETIME,
+			dispatch_token TEXT NOT NULL DEFAULT '',
+			result TEXT,
+			error TEXT NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			expires_at DATETIME NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS task_runs (
+			id TEXT PRIMARY KEY,
+			host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+			task_id INTEGER NOT NULL,
+			task_name TEXT NOT NULL,
+			trigger TEXT NOT NULL,
+			status TEXT NOT NULL,
+			started_at DATETIME NOT NULL,
+			finished_at DATETIME,
+			stats TEXT NOT NULL DEFAULT '{}',
+			step_logs TEXT NOT NULL DEFAULT '[]',
+			error TEXT NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS artifacts (
+			id TEXT PRIMARY KEY,
+			host_id INTEGER NOT NULL DEFAULT 0,
+			command_id TEXT NOT NULL DEFAULT '',
+			original_name TEXT NOT NULL,
+			path TEXT NOT NULL,
+			size INTEGER NOT NULL,
+			content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			expires_at DATETIME NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS audit_logs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER,
+			username TEXT NOT NULL,
+			action TEXT NOT NULL,
+			target_type TEXT NOT NULL,
+			target_id TEXT NOT NULL,
+			detail TEXT NOT NULL DEFAULT '{}',
+			ip TEXT NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS ssh_credentials (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL UNIQUE,
+			username TEXT NOT NULL,
+			password_ciphertext BLOB NOT NULL,
+			sudo_password_ciphertext BLOB NOT NULL,
+			port INTEGER NOT NULL DEFAULT 22,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS settings (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_host ON change_tasks(host_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_commands_host_status ON commands(host_id, status, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_runs_host_created ON task_runs(host_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_runs_task_created ON task_runs(task_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC)`,
+	}
+	for _, statement := range statements {
+		if _, err := db.Exec(statement); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+	}
+	for _, column := range []struct {
+		table      string
+		name       string
+		definition string
+	}{
+		{table: "users", name: "session_version", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{table: "commands", name: "dispatched_at", definition: "DATETIME"},
+		{table: "commands", name: "lease_expires_at", definition: "DATETIME"},
+		{table: "commands", name: "dispatch_token", definition: "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := addColumnIfMissing(db, column.table, column.name, column.definition); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+	}
+	return nil
+}
+
+func addColumnIfMissing(db *sql.DB, table, name, definition string) error {
+	rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	exists := false
+	for rows.Next() {
+		var cid int
+		var columnName, columnType string
+		var notNull, primaryKey int
+		var defaultValue any
+		if err := rows.Scan(&cid, &columnName, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			rows.Close()
+			return err
+		}
+		if columnName == name {
+			exists = true
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + name + ` ` + definition)
+	return err
+}
+
+func randomToken(prefix string, bytes int) (string, error) {
+	buf := make([]byte, bytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return prefix + base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func ensureAdmin(db *sql.DB, username, password string) (string, error) {
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+		return "", err
+	}
+	if count > 0 {
+		return "", nil
+	}
+	if username == "" {
+		username = "admin"
+	}
+	generated := false
+	if password == "" {
+		var err error
+		password, err = randomToken("", 12)
+		if err != nil {
+			return "", err
+		}
+		generated = true
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	if _, err := db.Exec(`INSERT INTO users(username, password_hash, role) VALUES(?, ?, 'admin')`, username, string(hash)); err != nil {
+		return "", err
+	}
+	if generated {
+		return password, nil
+	}
+	return "", nil
+}
+
+func getOrCreateSecret(db *sql.DB) (string, error) {
+	var value string
+	err := db.QueryRow(`SELECT value FROM settings WHERE key = 'jwt_secret'`).Scan(&value)
+	if err == nil && value != "" {
+		return value, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	value, err = randomToken("", 32)
+	if err != nil {
+		return "", err
+	}
+	if _, err := db.Exec(`INSERT INTO settings(key, value) VALUES('jwt_secret', ?)`, value); err != nil {
+		return "", err
+	}
+	return value, nil
+}
+
+func marshalJSON(value any) (string, error) {
+	data, err := json.Marshal(value)
+	return string(data), err
+}
+
+func decodeJSON(data string, target any) error {
+	if strings.TrimSpace(data) == "" {
+		return nil
+	}
+	return json.Unmarshal([]byte(data), target)
+}
