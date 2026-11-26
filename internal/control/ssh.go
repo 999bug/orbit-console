@@ -82,6 +82,11 @@ func (s *Server) handleProvision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer client.Close()
+	roots, err := normalizeRoots(host.AllowedRoots)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "host has invalid allowed roots")
+		return
+	}
 	token, err := s.rotateEnrollmentToken(hostID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create enrollment token")
@@ -93,26 +98,85 @@ func (s *Server) handleProvision(w http.ResponseWriter, r *http.Request) {
 	if installRoot == "" {
 		installRoot = "/usr/local"
 	}
-	remoteCommand := fmt.Sprintf(`set -e
-tmp="$(mktemp)"
-trap 'rm -f "$tmp"' EXIT
-curl --fail --location --silent --show-error %s -o "$tmp"
-chmod 0700 "$tmp"
-`, shellQuote(scriptURL))
-	args := fmt.Sprintf(`bash "$tmp" --server %s --token %s --install-root %s`, shellQuote(server), shellQuote(token), shellQuote(installRoot))
-	if request.SudoPassword != "" {
-		encoded := base64.StdEncoding.EncodeToString([]byte(request.SudoPassword))
-		remoteCommand += fmt.Sprintf(`printf '%%s' %s | base64 -d | sudo -S -p '' %s`, shellQuote(encoded), args)
-	} else {
-		remoteCommand += fmt.Sprintf(`if [ "$(id -u)" -eq 0 ]; then %s; else sudo -n %s; fi`, args, args)
-	}
-	output, runErr := runSSHCommand(r.Context(), client, remoteCommand, 5*time.Minute)
+	args := fmt.Sprintf(`bash "$tmp" --server %s --token %s --install-root %s`, shellQuote(server), shellQuote(token), shellQuote(installRoot)) + allowedRootArgs(roots)
+	output, runErr := runRemoteAgentScript(r.Context(), client, scriptURL, args, request.SudoPassword, 5*time.Minute)
 	if runErr != nil {
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("agent installation failed: %s", strings.TrimSpace(string(output))))
 		return
 	}
 	s.audit(user, r, "host.provision", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": request.Address})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": string(output), "enrollment_token": token})
+}
+
+func (s *Server) handleRepairPermissions(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireAuth(w, r, "admin")
+	if !ok {
+		return
+	}
+	hostID := pathID(r, "id")
+	host, err := s.hostByID(hostID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	var request sshRequest
+	if err := readJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	if err := s.applySSHCredential(&request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if request.Fingerprint == "" {
+		writeError(w, http.StatusBadRequest, "fingerprint confirmation is required")
+		return
+	}
+	roots, err := normalizeRoots(host.AllowedRoots)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "host has invalid allowed roots")
+		return
+	}
+	client, _, err := dialSSH(request, request.Fingerprint)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	defer client.Close()
+	server := strings.TrimRight(s.cfg.PublicURL, "/")
+	args := `bash "$tmp" --permissions-only` + allowedRootArgs(roots)
+	output, runErr := runRemoteAgentScript(r.Context(), client, server+"/install-agent.sh", args, request.SudoPassword, 5*time.Minute)
+	if runErr != nil {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("permission repair failed: %s", strings.TrimSpace(string(output))))
+		return
+	}
+	s.audit(user, r, "host.repair_permissions", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": request.Address})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": string(output)})
+}
+
+func allowedRootArgs(roots []string) string {
+	var args strings.Builder
+	for _, root := range roots {
+		args.WriteString(" --allowed-root ")
+		args.WriteString(shellQuote(root))
+	}
+	return args.String()
+}
+
+func runRemoteAgentScript(parent context.Context, client *ssh.Client, scriptURL, args, sudoPassword string, timeout time.Duration) ([]byte, error) {
+	remoteCommand := fmt.Sprintf(`set -e
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+curl --fail --location --silent --show-error %s -o "$tmp"
+chmod 0700 "$tmp"
+`, shellQuote(scriptURL))
+	if sudoPassword != "" {
+		encoded := base64.StdEncoding.EncodeToString([]byte(sudoPassword))
+		remoteCommand += fmt.Sprintf(`printf '%%s' %s | base64 -d | sudo -S -p '' %s`, shellQuote(encoded), args)
+	} else {
+		remoteCommand += fmt.Sprintf(`if [ "$(id -u)" -eq 0 ]; then %s; else sudo -n %s; fi`, args, args)
+	}
+	return runSSHCommand(parent, client, remoteCommand, timeout)
 }
 
 func (s *Server) applySSHCredential(request *sshRequest) error {

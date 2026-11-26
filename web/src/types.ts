@@ -213,6 +213,11 @@ export interface ProvisionInput extends SSHConnection {
   install_root: string;
 }
 
+export interface PermissionRepairInput extends SSHConnection {
+  fingerprint: string;
+  sudo_password: string;
+}
+
 export interface KuduClusterConfig {
   masters: string;
 }

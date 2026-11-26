@@ -69,7 +69,7 @@ export function LoginPage() {
           </Form>
           <div className="login-security"><LockOutlined /> 登录状态由服务端 Cookie 验证</div>
         </Card>
-        <Typography.Text type="secondary" className="login-version">FILE CONSOLE · MANAGEMENT MVP</Typography.Text>
+        <Typography.Text type="secondary" className="login-version">ORBIT CONSOLE · MANAGEMENT MVP</Typography.Text>
       </section>
     </main>
   );

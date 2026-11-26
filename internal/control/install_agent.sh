@@ -6,6 +6,8 @@ TOKEN=""
 INSTALL_ROOT="/usr/local"
 DATA_DIR="/var/lib/orbit-console-agent"
 SERVICE_USER="orbit-console"
+PERMISSIONS_ONLY=false
+ALLOWED_ROOTS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -14,21 +16,91 @@ while [[ $# -gt 0 ]]; do
     --install-root) INSTALL_ROOT="${2:-}"; shift 2 ;;
     --data-dir) DATA_DIR="${2:-}"; shift 2 ;;
     --service-user) SERVICE_USER="${2:-}"; shift 2 ;;
+    --allowed-root) ALLOWED_ROOTS+=("${2:-}"); shift 2 ;;
+    --permissions-only) PERMISSIONS_ONLY=true; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-if [[ -z "$SERVER" || -z "$TOKEN" ]]; then
-  echo "usage: install-agent.sh --server https://control.example --token TOKEN" >&2
-  exit 2
-fi
 if [[ "$(id -u)" -ne 0 ]]; then
   echo "run this installer as root or with sudo" >&2
   exit 2
 fi
-if ! command -v systemctl >/dev/null 2>&1; then
-  echo "systemd is required" >&2
-  exit 2
+if [[ "$PERMISSIONS_ONLY" == false ]]; then
+  if [[ -z "$SERVER" || -z "$TOKEN" ]]; then
+    echo "usage: install-agent.sh --server https://control.example --token TOKEN [--allowed-root PATH ...]" >&2
+    echo "       install-agent.sh --permissions-only --allowed-root PATH [--service-user USER]" >&2
+    exit 2
+  fi
+  if ! command -v systemctl >/dev/null 2>&1; then
+    echo "systemd is required" >&2
+    exit 2
+  fi
+fi
+
+validate_allowed_roots() {
+  local root cleaned
+  local normalized=()
+  for root in "${ALLOWED_ROOTS[@]}"; do
+    if [[ -z "$root" || "$root" != /* || "$root" == *$'\n'* ]]; then
+      echo "allowed roots must be absolute Linux paths without newlines" >&2
+      exit 2
+    fi
+    cleaned="$(realpath -m -- "$root")"
+    if [[ "$cleaned" == "/" ]]; then
+      echo "using the filesystem root is not allowed" >&2
+      exit 2
+    fi
+    normalized+=("$cleaned")
+  done
+  if (( ${#normalized[@]} > 0 )); then
+    ALLOWED_ROOTS=("${normalized[@]}")
+  fi
+}
+
+configure_permissions() {
+  if (( ${#ALLOWED_ROOTS[@]} == 0 )); then
+    return
+  fi
+  if ! command -v setfacl >/dev/null 2>&1; then
+    echo "setfacl is required; install the acl package and retry" >&2
+    exit 1
+  fi
+
+  local root
+  for root in "${ALLOWED_ROOTS[@]}"; do
+    if [[ ! -d "$root" ]]; then
+      echo "allowed root is not an existing directory: $root" >&2
+      exit 1
+    fi
+    setfacl -R -P -m "u:${SERVICE_USER}:rwX" -- "$root"
+    find -P "$root" -type d -exec setfacl -m "d:u:${SERVICE_USER}:rwx" -- {} +
+    if command -v runuser >/dev/null 2>&1; then
+      if ! runuser -u "$SERVICE_USER" -- sh -c 'test -r "$1" && test -w "$1" && test -x "$1"' sh "$root"; then
+        echo "$SERVICE_USER cannot access $root; check parent directory permissions" >&2
+        exit 1
+      fi
+    elif ! su -s /bin/sh "$SERVICE_USER" -c 'test -r "$1" && test -w "$1" && test -x "$1"' sh "$root"; then
+      echo "$SERVICE_USER cannot access $root; check parent directory permissions" >&2
+      exit 1
+    fi
+  done
+}
+
+validate_allowed_roots
+
+if [[ "$PERMISSIONS_ONLY" == true ]]; then
+  if ! id "$SERVICE_USER" >/dev/null 2>&1; then
+    echo "service user does not exist: $SERVICE_USER" >&2
+    exit 1
+  fi
+  if (( ${#ALLOWED_ROOTS[@]} == 0 )); then
+    echo "--permissions-only requires at least one --allowed-root" >&2
+    exit 2
+  fi
+  configure_permissions
+  echo "Agent directory permissions updated for ${#ALLOWED_ROOTS[@]} root(s)."
+  exit 0
 fi
 
 SERVER="${SERVER%/}"
@@ -51,6 +123,7 @@ if ! id "$SERVICE_USER" >/dev/null 2>&1; then
 fi
 install -d -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_DIR"
 install -d "$BIN_DIR"
+configure_permissions
 
 if command -v curl >/dev/null 2>&1; then
   curl --fail --location --silent --show-error "$DOWNLOAD_URL" -o "$TMP_BINARY"
@@ -58,7 +131,7 @@ elif command -v wget >/dev/null 2>&1; then
   wget -q "$DOWNLOAD_URL" -O "$TMP_BINARY"
 else
   echo "curl or wget is required" >&2
-  exit 2
+  exit 1
 fi
 chmod 0755 "$TMP_BINARY"
 install -m 0755 "$TMP_BINARY" "$BIN_PATH"
@@ -90,6 +163,10 @@ EOF
 
 systemctl daemon-reload
 systemctl enable --now orbit-console-agent
+if (( ${#ALLOWED_ROOTS[@]} > 0 )); then
+  echo "Configured ACL access for ${#ALLOWED_ROOTS[@]} allowed root(s)."
+else
+  echo "No allowed roots were supplied; ensure $SERVICE_USER can access the configured backup test directories."
+fi
 echo "Orbit Console Agent installed and started."
 echo "Service: systemctl status orbit-console-agent"
-echo "Ensure $SERVICE_USER can access the configured backup test directories."

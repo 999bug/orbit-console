@@ -268,8 +268,14 @@ func (s *Server) handleInstallCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := pathID(r, "id")
-	if _, err := s.hostByID(id); err != nil {
+	host, err := s.hostByID(id)
+	if err != nil {
 		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	roots, err := normalizeRoots(host.AllowedRoots)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "host has invalid allowed roots")
 		return
 	}
 	token, err := s.rotateEnrollmentToken(id)
@@ -278,7 +284,7 @@ func (s *Server) handleInstallCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	server := strings.TrimRight(s.cfg.PublicURL, "/")
-	command := fmt.Sprintf("curl -fsSL %s/install-agent.sh | sudo bash -s -- --server %s --token %s", shellQuote(server+"/install-agent.sh"), shellQuote(server), shellQuote(token))
+	command := fmt.Sprintf("curl -fsSL %s/install-agent.sh | sudo bash -s -- --server %s --token %s", shellQuote(server+"/install-agent.sh"), shellQuote(server), shellQuote(token)) + allowedRootArgs(roots)
 	writeJSON(w, http.StatusOK, map[string]string{"server": server, "token": token, "command": command})
 }
 

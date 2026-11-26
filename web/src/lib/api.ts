@@ -12,6 +12,7 @@ import type {
   Job,
   JobInput,
   ProvisionInput,
+  PermissionRepairInput,
   QuickAddHostInput,
   QuickAddHostResult,
   SSHCredential,
@@ -180,6 +181,12 @@ export const api = {
   },
   provision(id: number, input: ProvisionInput) {
     return request<unknown>(`/api/hosts/${id}/provision`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+  repairPermissions(id: number, input: PermissionRepairInput) {
+    return request<unknown>(`/api/hosts/${id}/repair-permissions`, {
       method: 'POST',
       body: JSON.stringify(input),
     });

@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { copyText } from '@/lib/clipboard';
 import { App } from 'antd';
 import type { QuickAddInstallDraft } from '@/components/QuickAddHostModal';
-import type { Host, InstallCommand, ProvisionInput, SSHCredential, SSHConnection, SSHTestResult } from '@/types';
+import type { Host, InstallCommand, PermissionRepairInput, ProvisionInput, SSHCredential, SSHConnection, SSHTestResult } from '@/types';
 
 interface SshInstallDrawerProps {
   host?: Host;
@@ -34,11 +34,13 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
   const [serverUrl, setServerUrl] = useState(window.location.origin);
   const [testing, setTesting] = useState(false);
   const [provisioning, setProvisioning] = useState(false);
+  const [repairing, setRepairing] = useState(false);
   const [testResult, setTestResult] = useState<SSHTestResult>();
   const [fingerprint, setFingerprint] = useState('');
   const [installInfo, setInstallInfo] = useState<InstallCommand>();
   const [installLoading, setInstallLoading] = useState(false);
   const [installError, setInstallError] = useState<string>();
+  const [activeTab, setActiveTab] = useState<'manual' | 'ssh'>('ssh');
   const [credentials, setCredentials] = useState<SSHCredential[]>([]);
   const [credentialsLoading, setCredentialsLoading] = useState(false);
   const [credentialsError, setCredentialsError] = useState<string>();
@@ -72,9 +74,13 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
     setFingerprint(draft?.testResult.fingerprint ?? '');
     setFingerprintConfirmed(false);
     setInstallInfo(undefined);
+    setActiveTab('ssh');
     form.resetFields();
-    void loadInstallCommand();
-  }, [host.id, draft, form, loadInstallCommand]);
+  }, [host.id, draft, form]);
+
+  useEffect(() => {
+    if (activeTab === 'manual' && !installInfo) void loadInstallCommand();
+  }, [activeTab, installInfo, loadInstallCommand]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -99,8 +105,9 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
 
   const token = installInfo?.token ?? host.enrollment_token;
   const normalizedServer = serverUrl.replace(/\/$/, '');
+  const allowedRootArgs = host.allowed_roots.map((root) => ` --allowed-root ${shellQuote(root)}`).join('');
   const installCommand = token
-    ? `curl -fsSL ${shellQuote(`${normalizedServer}/install-agent.sh`)} | sudo bash -s -- --server ${shellQuote(normalizedServer)} --token ${shellQuote(token)}`
+    ? `curl -fsSL ${shellQuote(`${normalizedServer}/install-agent.sh`)} | sudo bash -s -- --server ${shellQuote(normalizedServer)} --token ${shellQuote(token)}${allowedRootArgs}`
     : '';
 
   const testConnection = async () => {
@@ -183,6 +190,49 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
     }
   };
 
+  const repairPermissions = async () => {
+    let values: SSHFormValues;
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
+    if (!fingerprint) {
+      message.warning('请先完成 SSH 测试并确认指纹。');
+      return;
+    }
+    if (!selectedCredentialId && !values.password && !values.private_key?.trim()) {
+      message.warning('请选择已保存凭据，或输入密码 / 私钥。');
+      return;
+    }
+    if (!fingerprintConfirmed) {
+      message.warning('请先核对并勾选确认主机指纹。');
+      return;
+    }
+    setRepairing(true);
+    try {
+      const input: PermissionRepairInput = {
+        credential_id: selectedCredentialId,
+        address: values.address.trim(),
+        port: Number(values.port),
+        username: values.username?.trim() ?? '',
+        password: selectedCredentialId ? '' : values.password ?? '',
+        private_key: selectedCredentialId ? '' : values.private_key?.trim() ?? '',
+        private_key_passphrase: selectedCredentialId ? '' : values.private_key_passphrase ?? '',
+        fingerprint,
+        sudo_password: selectedCredentialId ? '' : values.sudo_password ?? '',
+      };
+      await api.repairPermissions(host.id, input);
+      message.success('目录权限已修复，可返回文件页刷新。');
+      form.setFieldsValue({ password: '', private_key: '', sudo_password: '' });
+      onProvisioned?.();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '目录权限修复失败');
+    } finally {
+      setRepairing(false);
+    }
+  };
+
   const selectCredential = (value: number | 'manual') => {
     resetVerification();
     if (value === 'manual') return;
@@ -256,7 +306,15 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
       <Space wrap>
         <Button icon={<SafetyCertificateOutlined />} onClick={testConnection} loading={testing}>{draft ? '重新测试连接' : '测试连接并获取指纹'}</Button>
         <Button type="primary" icon={<ThunderboltOutlined />} onClick={provision} loading={provisioning} disabled={!fingerprint}>确认指纹并一键安装</Button>
+        <Button icon={<SafetyCertificateOutlined />} onClick={repairPermissions} loading={repairing} disabled={!fingerprint || !fingerprintConfirmed}>修复目录权限</Button>
       </Space>
+      <Alert
+        className="section-gap"
+        type="info"
+        showIcon
+        message="允许目录权限自动配置"
+        description="安装 Agent 时会把当前保护目录的 ACL 授予 orbit-console 服务账号，并为子目录设置默认 ACL。已有主机可在确认指纹后点击“修复目录权限”；目标主机需要安装 acl 软件包以提供 setfacl。"
+      />
       {testResult && (
         <Alert
           className="section-gap"
@@ -336,7 +394,7 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
       onClose={onClose}
       width="min(760px, 95vw)"
     >
-      <Tabs defaultActiveKey={draft ? 'ssh' : 'manual'} items={[
+      <Tabs activeKey={activeTab} onChange={(key) => setActiveTab(key === 'manual' ? 'manual' : 'ssh')} items={[
         { key: 'manual', label: '令牌与手动安装', children: manualTab, forceRender: true },
         { key: 'ssh', label: 'SSH 测试与安装', children: connectionTab, forceRender: true },
       ]} />
