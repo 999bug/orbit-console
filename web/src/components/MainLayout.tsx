@@ -2,7 +2,9 @@ import {
   ApiOutlined,
   AuditOutlined,
   CloudServerOutlined,
+  ClusterOutlined,
   DashboardOutlined,
+  DatabaseOutlined,
   HistoryOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
@@ -21,6 +23,8 @@ const { Header, Sider, Content, Footer } = Layout;
 const navigation = [
   { key: '/dashboard', icon: <DashboardOutlined />, label: '仪表盘' },
   { key: '/hosts', icon: <CloudServerOutlined />, label: '主机管理' },
+  { key: '/clusters', icon: <ClusterOutlined />, label: 'Kudu 集群' },
+  { key: '/kudu', icon: <DatabaseOutlined />, label: 'Kudu 工作台' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '变更任务' },
   { key: '/runs', icon: <HistoryOutlined />, label: '执行记录' },
   { key: '/audit', icon: <AuditOutlined />, label: '审计日志' },
@@ -29,6 +33,8 @@ const navigation = [
 const titles: Record<string, string> = {
   '/dashboard': '仪表盘',
   '/hosts': '主机管理',
+  '/clusters': 'Kudu 集群',
+  '/kudu': 'Kudu 工作台',
   '/tasks': '变更任务',
   '/runs': '执行记录',
   '/audit': '审计日志',

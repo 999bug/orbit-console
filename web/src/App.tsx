@@ -8,6 +8,8 @@ import { TasksPage } from '@/pages/TasksPage';
 import { RunsPage } from '@/pages/RunsPage';
 import { AuditPage } from '@/pages/AuditPage';
 import { LoginPage } from '@/pages/LoginPage';
+import { ClustersPage } from '@/pages/ClustersPage';
+import { KuduPage } from '@/pages/KuduPage';
 
 function RequireAuth() {
   const { user } = useAuth();
@@ -30,6 +32,8 @@ export function AppRoutes() {
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/hosts" element={<HostsPage />} />
           <Route path="/hosts/:id" element={<HostDetailPage />} />
+          <Route path="/clusters" element={<ClustersPage />} />
+          <Route path="/kudu" element={<KuduPage />} />
           <Route path="/tasks" element={<TasksPage />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/audit" element={<AuditPage />} />

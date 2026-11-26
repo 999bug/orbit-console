@@ -163,6 +163,28 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/audit", s.handleAudit)
 	mux.HandleFunc("GET /api/artifacts/{id}/content", s.handleArtifactContent)
 
+	mux.HandleFunc("GET /api/workers", s.handleWorkers)
+	mux.HandleFunc("POST /api/workers", s.handleCreateWorker)
+	mux.HandleFunc("GET /api/workers/{id}", s.handleGetWorker)
+	mux.HandleFunc("DELETE /api/workers/{id}", s.handleDeleteWorker)
+	mux.HandleFunc("GET /api/workers/{id}/jobs", s.handleWorkerJobs)
+	mux.HandleFunc("POST /api/workers/{id}/jobs", s.handleWorkerJobs)
+
+	mux.HandleFunc("GET /api/clusters", s.handleClusters)
+	mux.HandleFunc("POST /api/clusters", s.handleCreateCluster)
+	mux.HandleFunc("GET /api/clusters/{id}", s.handleGetCluster)
+	mux.HandleFunc("PUT /api/clusters/{id}", s.handleUpdateCluster)
+	mux.HandleFunc("DELETE /api/clusters/{id}", s.handleDeleteCluster)
+	mux.HandleFunc("POST /api/clusters/{id}/test", s.handleTestCluster)
+
+	mux.HandleFunc("GET /api/jobs", s.handleJobs)
+	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
+
+	mux.HandleFunc("POST /api/worker/enroll", s.handleWorkerEnroll)
+	mux.HandleFunc("POST /api/worker/heartbeat", s.handleWorkerHeartbeat)
+	mux.HandleFunc("GET /api/worker/jobs/next", s.handleWorkerNextJob)
+	mux.HandleFunc("POST /api/worker/jobs/{id}/result", s.handleWorkerJobResult)
+
 	mux.HandleFunc("POST /api/agent/enroll", s.handleAgentEnroll)
 	mux.HandleFunc("POST /api/agent/heartbeat", s.handleAgentHeartbeat)
 	mux.HandleFunc("GET /api/agent/commands/next", s.handleAgentNextCommand)
@@ -248,6 +270,7 @@ func (s *Server) cleanupLoop() {
 			}
 			_, _ = s.db.Exec(`UPDATE commands SET status = 'expired', updated_at = ? WHERE status IN ('pending', 'dispatched') AND expires_at < ?`, now, now)
 			_, _ = s.db.Exec(`DELETE FROM commands WHERE created_at < ?`, time.Now().Add(-7*24*time.Hour).UTC())
+			_, _ = s.db.Exec(`DELETE FROM worker_jobs WHERE created_at < ?`, time.Now().Add(-7*24*time.Hour).UTC())
 		}
 	}
 }

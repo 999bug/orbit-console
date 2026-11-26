@@ -1,4 +1,4 @@
-.PHONY: test build build-control build-agent
+.PHONY: test build build-control build-agent test-worker build-worker
 
 test:
 	go test ./...
@@ -11,3 +11,9 @@ build-control:
 
 build-agent:
 	go build -o bin/orbit-console-agent ./cmd/agent
+
+test-worker:
+	mvn -f workers/hadoop-worker/pom.xml test
+
+build-worker:
+	mvn -f workers/hadoop-worker/pom.xml package

@@ -146,7 +146,7 @@ func TestQuickAddWithSavedCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result.Host.Name != "quick-host" || result.Host.EnrollmentToken == "" {
-		t.Fatalf("unexpected quick-add host: %+v", result.Host)
+		t.Fatalf("unexpected quick-add host: %+v; response=%s", result.Host, body)
 	}
 	if len(result.Host.AllowedRoots) != 2 || result.Host.AllowedRoots[0] != "/data/quick-add" || result.Host.AllowedRoots[1] != "/srv/test" {
 		t.Fatalf("unexpected roots: %v", result.Host.AllowedRoots)
@@ -450,6 +450,7 @@ func (server *quickAddSSHServer) serve(config *ssh.ServerConfig) {
 		if err != nil {
 			return
 		}
+	requestLoop:
 		for request := range requests {
 			if request.Type != "exec" {
 				_ = request.Reply(false, nil)
@@ -459,7 +460,7 @@ func (server *quickAddSSHServer) serve(config *ssh.ServerConfig) {
 			_, _ = io.WriteString(channel, "Linux\nx86_64\nquick-host\n")
 			_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
 			_ = channel.Close()
-			return
+			break requestLoop
 		}
 	}
 }

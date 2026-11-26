@@ -266,6 +266,35 @@ a { color: var(--teal); }
 .login-security { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 25px; color: #91a0a7; font-size: 11px; }
 .login-version { margin-top: 30px; font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; }
 
+.kudu-connection-bar { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr) auto; gap: 18px; align-items: end; }
+.kudu-select-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.kudu-table-search { margin-bottom: 8px; }
+.kudu-list-caption { display: block; margin-bottom: 12px; font-size: 11px; }
+.kudu-table-link { padding: 0; height: auto; max-width: 100%; }
+.kudu-table-link .anticon { flex: 0 0 auto; }
+.kudu-table-link > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kudu-pk-tag { margin-inline-start: 7px; }
+.kudu-stat-strip { padding: 15px 17px; background: #f6f9fa; border: 1px solid #e5edef; border-radius: 5px; }
+.kudu-stat { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.kudu-stat > span { color: #7b8d95; font-size: 11px; }
+.kudu-stat > strong { color: #294b58; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
+.kudu-detail-tabs { margin-top: 17px; }
+.kudu-detail-tabs > .ant-tabs-nav { margin-bottom: 14px !important; }
+.kudu-detail-tabs > .ant-tabs-content-holder { padding: 0 !important; }
+.kudu-query-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 13px; flex-wrap: wrap; }
+.kudu-filter-row { display: flex; align-items: center; gap: 8px; padding: 9px 10px; margin-bottom: 8px; background: #f8fafb; border: 1px solid #e6edef; border-radius: 5px; flex-wrap: wrap; }
+.kudu-filter-column { width: 230px; }
+.kudu-filter-op { width: 145px; }
+.kudu-filter-value { width: 240px; }
+.kudu-filter-hint { display: block; padding: 9px 0 14px; font-size: 12px; }
+.kudu-query-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0 8px; flex-wrap: wrap; }
+.kudu-pagination { display: flex; justify-content: flex-end; padding-top: 8px; }
+.kudu-column-editor { padding: 15px; border: 1px solid #e2eaec; border-radius: 6px; background: #fafcfc; }
+.kudu-column-editor .ant-form-item { margin-bottom: 12px; }
+.kudu-row-field { padding-bottom: 13px; border-bottom: 1px solid #edf1f2; }
+.kudu-row-field:last-of-type { border-bottom: 0; }
+.kudu-row-field .ant-form-item { margin-bottom: 8px; }
+
 @media (max-width: 1200px) {
   .app-content { padding: 24px 22px 32px; }
   .app-topbar { padding-inline: 22px !important; }
@@ -324,6 +353,14 @@ a { color: var(--teal); }
   .login-panel { padding: 32px 16px; min-height: 530px; }
   .login-card .ant-card-body { padding: 28px 23px; }
   .hash-text { max-width: 230px; }
+  .kudu-connection-bar { grid-template-columns: 1fr; }
+  .kudu-filter-column, .kudu-filter-value { width: 100%; }
+  .kudu-filter-op { width: 130px; }
+  .kudu-filter-row { align-items: stretch; }
+  .kudu-filter-row .ant-btn { width: 100%; }
+  .kudu-query-toolbar, .kudu-query-meta { align-items: flex-start; }
+  .kudu-pagination { justify-content: flex-start; overflow-x: auto; }
+  .kudu-column-editor { padding: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

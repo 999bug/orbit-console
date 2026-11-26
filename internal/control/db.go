@@ -152,11 +152,53 @@ func migrate(db *sql.DB) error {
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS workers (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL UNIQUE,
+			capabilities TEXT NOT NULL DEFAULT '[]',
+			status TEXT NOT NULL DEFAULT 'offline',
+			last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			version TEXT NOT NULL DEFAULT '',
+			os TEXT NOT NULL DEFAULT '',
+			arch TEXT NOT NULL DEFAULT '',
+			hostname TEXT NOT NULL DEFAULT '',
+			enrollment_token_hash TEXT NOT NULL DEFAULT '',
+			enrollment_expires_at DATETIME,
+			enrollment_used_at DATETIME,
+			worker_token_hash TEXT NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS clusters (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL UNIQUE,
+			type TEXT NOT NULL,
+			config TEXT NOT NULL DEFAULT '{}',
+			enabled INTEGER NOT NULL DEFAULT 1,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS worker_jobs (
+			id TEXT PRIMARY KEY,
+			worker_id INTEGER NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+			cluster_id INTEGER NOT NULL REFERENCES clusters(id) ON DELETE CASCADE,
+			operation TEXT NOT NULL,
+			payload TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'pending',
+			dispatch_token TEXT NOT NULL DEFAULT '',
+			result TEXT,
+			error TEXT NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			lease_expires_at DATETIME
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_tasks_host ON change_tasks(host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_commands_host_status ON commands(host_id, status, created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_runs_host_created ON task_runs(host_id, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_runs_task_created ON task_runs(task_id, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_worker_jobs_pending ON worker_jobs(worker_id, status, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_worker_jobs_cluster ON worker_jobs(cluster_id, created_at DESC)`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {

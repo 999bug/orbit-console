@@ -127,3 +127,43 @@ export function runStats(run: TaskRun): string {
   };
   return `+${stats.files_created} / ~${stats.files_modified} / -${stats.files_deleted}`;
 }
+
+export function formatCount(value?: number | null): string {
+  return value === null || value === undefined ? '—' : value.toLocaleString('zh-CN');
+}
+
+function dateInputParts(value: Date): string {
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}T${pad(value.getHours())}:${pad(value.getMinutes())}:${pad(value.getSeconds())}`;
+}
+
+export function microsToLocalInput(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '';
+  const date = new Date(Number(value) / 1000);
+  return Number.isNaN(date.getTime()) ? '' : dateInputParts(date);
+}
+
+export function localInputToMicros(value: string): number | null {
+  if (!value) return null;
+  const milliseconds = new Date(value).getTime();
+  return Number.isNaN(milliseconds) ? null : milliseconds * 1000;
+}
+
+export function kuduCellDisplay(value: unknown, type?: string): { text: string; title: string; numeric: boolean } {
+  if (value === null || value === undefined) return { text: 'NULL', title: 'NULL', numeric: false };
+  if (type === 'UNIXTIME_MICROS') {
+    const date = new Date(Number(value) / 1000);
+    const text = Number.isNaN(date.getTime()) ? String(value) : formatDateTime(date.toISOString());
+    return { text, title: String(value), numeric: true };
+  }
+  if (typeof value === 'object') {
+    const text = JSON.stringify(value);
+    return { text, title: text, numeric: false };
+  }
+  const text = type === 'BOOL' ? (value ? 'true' : 'false') : String(value);
+  return {
+    text,
+    title: text,
+    numeric: ['INT8', 'INT16', 'INT32', 'INT64', 'FLOAT', 'DOUBLE', 'DECIMAL'].includes(type ?? ''),
+  };
+}

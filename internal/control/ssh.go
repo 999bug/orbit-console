@@ -165,9 +165,10 @@ func runSSHCommand(parent context.Context, client *ssh.Client, command string, t
 	if err != nil {
 		return nil, fmt.Errorf("failed to create SSH session: %w", err)
 	}
-	var output bytes.Buffer
-	session.Stdout = &output
-	session.Stderr = &output
+	// Stdout and Stderr are copied concurrently and must not share a bytes.Buffer.
+	var stdout, stderr bytes.Buffer
+	session.Stdout = &stdout
+	session.Stderr = &stderr
 	if err := session.Start(command); err != nil {
 		session.Close()
 		return nil, fmt.Errorf("failed to start SSH command: %w", err)
@@ -176,7 +177,10 @@ func runSSHCommand(parent context.Context, client *ssh.Client, command string, t
 	go func() { done <- session.Wait() }()
 	select {
 	case err := <-done:
-		return output.Bytes(), err
+		output := make([]byte, 0, stdout.Len()+stderr.Len())
+		output = append(output, stdout.Bytes()...)
+		output = append(output, stderr.Bytes()...)
+		return output, err
 	case <-ctx.Done():
 		_ = session.Close()
 		<-done

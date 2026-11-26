@@ -7,6 +7,10 @@ import type {
   Host,
   HostInput,
   InstallCommand,
+  Cluster,
+  ClusterInput,
+  Job,
+  JobInput,
   ProvisionInput,
   QuickAddHostInput,
   QuickAddHostResult,
@@ -17,6 +21,8 @@ import type {
   TaskInput,
   TaskRun,
   User,
+  Worker,
+  WorkerInput,
 } from '@/types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
@@ -208,6 +214,52 @@ export const api = {
   run(id: string, signal?: AbortSignal) {
     return request<TaskRun>(`/api/runs/${encodeURIComponent(id)}`, { signal });
   },
+  clusters(type?: string, signal?: AbortSignal) {
+    return request<Cluster[]>(`/api/clusters${queryString({ type })}`, { signal });
+  },
+  cluster(id: number, signal?: AbortSignal) {
+    return request<Cluster>(`/api/clusters/${id}`, { signal });
+  },
+  createCluster(input: ClusterInput) {
+    return request<Cluster>('/api/clusters', { method: 'POST', body: JSON.stringify(input) });
+  },
+  updateCluster(id: number, input: ClusterInput) {
+    return request<Cluster>(`/api/clusters/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+  },
+  deleteCluster(id: number) {
+    return request<void>(`/api/clusters/${id}`, { method: 'DELETE' });
+  },
+  testCluster(id: number, signal?: AbortSignal) {
+    return request<Job>(`/api/clusters/${id}/test`, { method: 'POST', signal });
+  },
+  workers(signal?: AbortSignal) {
+    return request<Worker[]>('/api/workers', { signal });
+  },
+  worker(id: number, signal?: AbortSignal) {
+    return request<Worker>(`/api/workers/${id}`, { signal });
+  },
+  createWorker(input: WorkerInput) {
+    return request<Worker>('/api/workers', { method: 'POST', body: JSON.stringify(input) });
+  },
+  deleteWorker(id: number) {
+    return request<void>(`/api/workers/${id}`, { method: 'DELETE' });
+  },
+  createJob(workerId: number, input: JobInput, signal?: AbortSignal) {
+    return request<Job>(`/api/workers/${workerId}/jobs`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+      signal,
+    });
+  },
+  job(id: string, signal?: AbortSignal) {
+    return request<Job>(`/api/jobs/${encodeURIComponent(id)}`, { signal });
+  },
+  jobs(
+    filters: { worker_id?: number; cluster_id?: number; operation?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ) {
+    return request<Job[]>(`/api/jobs${queryString(filters)}`, { signal });
+  },
   audit(limit = 100, signal?: AbortSignal) {
     return request<AuditLog[]>(`/api/audit${queryString({ limit })}`, { signal });
   },
@@ -295,6 +347,84 @@ export const api = {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
 };
+
+export interface JobRunOptions {
+  signal?: AbortSignal;
+  onUpdate?: (job: Job) => void;
+  pollIntervalMs?: number;
+  timeoutMs?: number;
+}
+
+function terminalJobStatus(status: string): 'success' | 'failed' | 'cancelled' | undefined {
+  switch (status.toLowerCase()) {
+    case 'success':
+    case 'succeeded':
+    case 'completed':
+      return 'success';
+    case 'failed':
+    case 'error':
+    case 'timeout':
+      return 'failed';
+    case 'canceled':
+    case 'cancelled':
+      return 'cancelled';
+    default:
+      return undefined;
+  }
+}
+
+function waitForNextPoll(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('任务已取消', 'AbortError'));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, milliseconds);
+    const abort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException('任务已取消', 'AbortError'));
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+export async function waitForJob<T = unknown>(initial: Job, options: JobRunOptions = {}): Promise<T> {
+  const { signal, onUpdate, pollIntervalMs = 1000, timeoutMs = 10 * 60 * 1000 } = options;
+  const deadline = Date.now() + timeoutMs;
+  let current = initial;
+  onUpdate?.(current);
+
+  while (!terminalJobStatus(current.status)) {
+    if (signal?.aborted) throw new DOMException('任务已取消', 'AbortError');
+    if (Date.now() >= deadline) {
+      throw new ApiError(`任务 ${current.id} 等待超时，请前往任务记录检查`, 0, current);
+    }
+    await waitForNextPoll(pollIntervalMs, signal);
+    current = await api.job(current.id, signal);
+    onUpdate?.(current);
+  }
+
+  const terminal = terminalJobStatus(current.status);
+  if (terminal === 'failed') {
+    throw new ApiError(current.error || `任务 ${current.id} 执行失败`, 500, current);
+  }
+  if (terminal === 'cancelled') {
+    throw new ApiError(`任务 ${current.id} 已取消`, 0, current);
+  }
+  return unwrapData(current.result as T);
+}
+
+export async function runJob<T = unknown>(
+  workerId: number,
+  input: JobInput,
+  options: JobRunOptions = {},
+): Promise<T> {
+  const job = await api.createJob(workerId, input, options.signal);
+  return waitForJob<T>(job, options);
+}
 
 export function encodeBase64(value: string): string {
   const bytes = new TextEncoder().encode(value);

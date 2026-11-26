@@ -2,6 +2,7 @@ data/
 bin/
 web/node_modules/
 web/dist/
+workers/hadoop-worker/target/
 internal/control/web/dist/*
 !internal/control/web/dist/index.html
 *.exe

@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: hadoop-worker
+  main:
+    web-application-type: none
+
+orbit:
+  worker:
+    version: ${project.version}
+    capabilities: kudu
+    poll-interval: 2s
+    connect-timeout: 5s
+    request-timeout: 30s
+  kudu:
+    operation-timeout-ms: 30000
+    admin-timeout-ms: 60000
+    connect-timeout-ms: 10000
+    web-ui:
+      enabled: true
+      port-offset: 1000
+      scheme: http
+      base-urls: []
+      connect-timeout-ms: 2000
+      read-timeout-ms: 5000
+    query:
+      default-limit: 100
+      max-limit: 500
+      max-offset: 10000
+      max-scan-rows: 50000
+      batch-bytes: 1048576
+    write:
+      batch-size: 1000
+
+logging:
+  level:
+    root: INFO
+    com.orbit.hadoop: INFO
+    org.apache.kudu: WARN

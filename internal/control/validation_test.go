@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"orbit-console/internal/shared"
 )
 
 func TestNormalizeRoots(t *testing.T) {
@@ -18,6 +20,30 @@ func TestNormalizeRoots(t *testing.T) {
 		if _, err := normalizeRoots(invalid); err == nil {
 			t.Fatalf("expected error for %v", invalid)
 		}
+	}
+}
+
+func TestValidateCluster(t *testing.T) {
+	cluster := shared.Cluster{Name: " kudu-local ", Type: " KUDU ", Config: map[string]any{"masters": " 127.0.0.1:7051 "}, Enabled: true}
+	if err := validateCluster(&cluster); err != nil {
+		t.Fatal(err)
+	}
+	if cluster.Name != "kudu-local" || cluster.Type != "kudu" || cluster.Config["masters"] != "127.0.0.1:7051" {
+		t.Fatalf("unexpected normalized cluster: %+v", cluster)
+	}
+	cluster.Config = map[string]any{}
+	if err := validateCluster(&cluster); err == nil {
+		t.Fatal("expected missing masters error")
+	}
+	for _, masters := range []string{"host", "host:0", "host:65536", "host:7051,", ",host:7051", "host:7051,,other:7051"} {
+		cluster.Config = map[string]any{"masters": masters}
+		if err := validateCluster(&cluster); err == nil {
+			t.Fatalf("expected invalid masters error for %q", masters)
+		}
+	}
+	cluster.Type = "unknown"
+	if err := validateCluster(&cluster); err == nil {
+		t.Fatal("expected unsupported type error")
 	}
 }
 
