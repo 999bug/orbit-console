@@ -11,6 +11,10 @@ import type {
   ClusterInput,
   Job,
   JobInput,
+  KuduTestSchedule,
+  KuduTestScheduleInput,
+  KuduTestRunRecord,
+  KuduMutationResult,
   ProvisionInput,
   PermissionRepairInput,
   QuickAddHostInput,
@@ -27,7 +31,7 @@ import type {
   WorkerProvisionResult,
 } from '@/types';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
+const API_BASE = (import.meta.env?.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 const UNAUTHORIZED_EVENT = 'orbit-console:unauthorized';
 
 export class ApiError extends Error {
@@ -42,6 +46,16 @@ export class ApiError extends Error {
   }
 }
 
+export function partialMutationResult(reason: unknown): KuduMutationResult | undefined {
+  if (!(reason instanceof ApiError) || !reason.payload || typeof reason.payload !== 'object') return undefined;
+  const result = (reason.payload as { result?: unknown }).result;
+  if (!result || typeof result !== 'object') return undefined;
+  const mutation = (result as { mutation?: unknown }).mutation;
+  if (!mutation || typeof mutation !== 'object') return undefined;
+  const value = mutation as Partial<KuduMutationResult>;
+  return typeof value.applied === 'number' && typeof value.failed === 'number' ? value as KuduMutationResult : undefined;
+}
+
 function errorMessage(payload: unknown, fallback: string): string {
   if (typeof payload === 'string' && payload.trim()) return payload;
   if (payload && typeof payload === 'object') {
@@ -51,14 +65,6 @@ function errorMessage(payload: unknown, fallback: string): string {
     }
   }
   return fallback;
-}
-
-function unwrapData<T>(payload: T): T {
-  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
-    const record = payload as Record<string, unknown>;
-    if (Object.prototype.hasOwnProperty.call(record, 'data')) return record.data as T;
-  }
-  return payload;
 }
 
 async function request<T>(
@@ -105,7 +111,7 @@ async function request<T>(
     );
   }
 
-  return unwrapData(payload as T);
+  return payload as T;
 }
 
 function queryString(values: Record<string, string | number | boolean | undefined>): string {
@@ -280,6 +286,42 @@ export const api = {
   ) {
     return request<Job[]>(`/api/jobs${queryString(filters)}`, { signal });
   },
+  cancelJob(id: string, signal?: AbortSignal) {
+    return request<Job>(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST', signal });
+  },
+  kuduTestSchedules(signal?: AbortSignal) {
+    return request<KuduTestSchedule[]>('/api/kudu/test-schedules', { signal });
+  },
+  createKuduTestSchedule(input: KuduTestScheduleInput) {
+    return request<KuduTestSchedule>('/api/kudu/test-schedules', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+  updateKuduTestSchedule(id: string, input: KuduTestScheduleInput) {
+    return request<KuduTestSchedule>(`/api/kudu/test-schedules/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+  },
+  deleteKuduTestSchedule(id: string) {
+    return request<void>(`/api/kudu/test-schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  runKuduTestSchedule(id: string, idempotencyKey?: string) {
+    return request<Job>(`/api/kudu/test-schedules/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      body: JSON.stringify(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+    });
+  },
+  toggleKuduTestSchedule(id: string, enabled: boolean) {
+    return request<KuduTestSchedule>(`/api/kudu/test-schedules/${encodeURIComponent(id)}/toggle`, {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    });
+  },
+  kuduTestScheduleRuns(id: string, signal?: AbortSignal) {
+    return request<KuduTestRunRecord[]>(`/api/kudu/test-schedules/${encodeURIComponent(id)}/runs`, { signal });
+  },
   audit(limit = 100, signal?: AbortSignal) {
     return request<AuditLog[]>(`/api/audit${queryString({ limit })}`, { signal });
   },
@@ -373,6 +415,26 @@ export interface JobRunOptions {
   onUpdate?: (job: Job) => void;
   pollIntervalMs?: number;
   timeoutMs?: number;
+  idempotencyKey?: string;
+}
+
+export function apiErrorCode(reason: unknown): string | undefined {
+  if (!(reason instanceof ApiError) || !reason.payload || typeof reason.payload !== 'object') return undefined;
+  const payload = reason.payload as Record<string, unknown>;
+  if (typeof payload.code === 'string') return payload.code;
+  if (payload.job && typeof payload.job === 'object') {
+    const code = apiErrorCode(new ApiError(reason.message, reason.status, payload.job));
+    if (code) return code;
+  }
+  if (payload.result && typeof payload.result === 'object') {
+    const result = payload.result as Record<string, unknown>;
+    if (typeof result.code === 'string') return result.code;
+    if (result.error && typeof result.error === 'object') {
+      const code = (result.error as Record<string, unknown>).code;
+      if (typeof code === 'string') return code;
+    }
+  }
+  return undefined;
 }
 
 function terminalJobStatus(status: string): 'success' | 'failed' | 'cancelled' | undefined {
@@ -434,7 +496,7 @@ export async function waitForJob<T = unknown>(initial: Job, options: JobRunOptio
   if (terminal === 'cancelled') {
     throw new ApiError(`任务 ${current.id} 已取消`, 0, current);
   }
-  return unwrapData(current.result as T);
+  return current.result as T;
 }
 
 export async function runJob<T = unknown>(
@@ -442,7 +504,10 @@ export async function runJob<T = unknown>(
   input: JobInput,
   options: JobRunOptions = {},
 ): Promise<T> {
-  const job = await api.createJob(workerId, input, options.signal);
+  const request = options.idempotencyKey
+    ? { ...input, idempotency_key: options.idempotencyKey }
+    : input;
+  const job = await api.createJob(workerId, request, options.signal);
   return waitForJob<T>(job, options);
 }
 

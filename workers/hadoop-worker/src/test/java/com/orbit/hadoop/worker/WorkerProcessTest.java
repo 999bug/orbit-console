@@ -1,6 +1,7 @@
 package com.orbit.hadoop.worker;
 
 import com.orbit.hadoop.config.WorkerProperties;
+import com.orbit.hadoop.job.JobProgress;
 import com.orbit.hadoop.job.KuduJobHandler;
 import com.orbit.hadoop.model.ClusterConnectionConfig;
 import com.orbit.hadoop.model.EnrollmentResponse;
@@ -10,6 +11,7 @@ import com.orbit.hadoop.model.WorkerInfo;
 import com.orbit.hadoop.model.WorkerJob;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -19,13 +21,17 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -35,6 +41,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -164,7 +171,7 @@ class WorkerProcessTest {
         WorkerJob job = job();
         JobResult expected = JobResult.success(java.util.Map.of("ok", true), "dispatch-1");
         when(client.nextJob("worker-token")).thenReturn(Optional.of(job));
-        when(handler.handle(job)).thenReturn(expected);
+        when(handler.handle(eq(job), any(JobProgress.class))).thenReturn(expected);
         WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
         doAnswer(invocation -> {
             process.stop();
@@ -173,8 +180,55 @@ class WorkerProcessTest {
 
         process.run();
 
-        verify(handler).handle(job);
+        verify(handler).handle(eq(job), any(JobProgress.class));
         verify(client).submitResult("worker-token", "job-1", expected);
+    }
+
+    @Test
+    void reportsProgressEveryTwoSecondsAndCancelsFinalResult() {
+        WorkerProperties properties = properties();
+        ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
+        ScheduledFuture<?> future = mock(ScheduledFuture.class);
+        AtomicReference<Runnable> heartbeat = new AtomicReference<>();
+        when(scheduler.scheduleAtFixedRate(any(Runnable.class), eq(2000L), eq(2000L), eq(TimeUnit.MILLISECONDS)))
+                .thenAnswer(invocation -> {
+                    heartbeat.set(invocation.getArgument(0));
+                    return future;
+                });
+        when(client.enroll(any(), any(), any(), any())).thenReturn(new EnrollmentResponse("7", "worker-token"));
+        WorkerJob job = job();
+        when(client.nextJob("worker-token")).thenReturn(Optional.of(job));
+        when(client.reportProgress(eq("worker-token"), any(), any())).thenReturn(true);
+        when(handler.handle(eq(job), any(JobProgress.class))).thenAnswer(invocation -> {
+            JobProgress progress = invocation.getArgument(1);
+            progress.addProcessed(9);
+            progress.addDeleted(7);
+            progress.addFailed(2);
+            progress.totalEstimate(10);
+            progress.message("deleting");
+            heartbeat.get().run();
+            return JobResult.success(Map.of("ok", true), "dispatch-1");
+        });
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(),
+                duration -> true, scheduler);
+        doAnswer(invocation -> {
+            JobResult result = invocation.getArgument(2);
+            assertEquals("canceled", result.status());
+            assertEquals("JOB_CANCELED", ((com.orbit.hadoop.model.WorkerError) result.result()).code());
+            process.stop();
+            return null;
+        }).when(client).submitResult(eq("worker-token"), eq("job-1"), any(JobResult.class));
+
+        process.run();
+
+        ArgumentCaptor<JobProgress.Snapshot> snapshot = ArgumentCaptor.forClass(JobProgress.Snapshot.class);
+        verify(client).reportProgress(eq("worker-token"), eq("job-1"), snapshot.capture());
+        assertEquals(9, snapshot.getValue().processed());
+        assertEquals(7, snapshot.getValue().deleted());
+        assertEquals(2, snapshot.getValue().failed());
+        assertEquals(10, snapshot.getValue().totalEstimate());
+        assertEquals("deleting", snapshot.getValue().message());
+        verify(future).cancel(false);
     }
 
     @Test
@@ -218,7 +272,7 @@ class WorkerProcessTest {
         WorkerJob job = job();
         JobResult result = JobResult.success(java.util.Map.of("ok", true), "dispatch-1");
         when(client.nextJob("worker-token")).thenReturn(Optional.of(job));
-        when(handler.handle(job)).thenReturn(result);
+        when(handler.handle(eq(job), any(JobProgress.class))).thenReturn(result);
         WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
         doThrow(new ControlPlaneException("temporarily unavailable", 503, true))
                 .doAnswer(invocation -> {
@@ -229,7 +283,7 @@ class WorkerProcessTest {
         process.run();
 
         verify(client, times(2)).submitResult("worker-token", "job-1", result);
-        verify(handler, times(1)).handle(job);
+        verify(handler, times(1)).handle(eq(job), any(JobProgress.class));
     }
 
     @Test
@@ -238,7 +292,7 @@ class WorkerProcessTest {
         when(client.enroll(any(), any(), any(), any())).thenReturn(new EnrollmentResponse("7", "worker-token"));
         WorkerJob job = job();
         when(client.nextJob("worker-token")).thenReturn(Optional.of(job));
-        when(handler.handle(job)).thenReturn(null);
+        when(handler.handle(eq(job), any(JobProgress.class))).thenReturn(null);
         WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
         doAnswer(invocation -> {
             JobResult result = invocation.getArgument(2);

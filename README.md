@@ -19,7 +19,7 @@ Orbit Console 使用 Go 控制服务、Linux Agent、React 管理端和 SQLite�
 - 文件浏览、编辑、上传、下载、重命名和删除
 - Cron 变更任务、dry-run、文件与字节限额
 - 执行记录、步骤日志与管理操作审计
-- 可选 Kudu Worker 部署、集群管理与作业调度
+- 可选 Kudu Worker 部署、集群管理、表与分区操作、行读写、维护任务、表比对及测试调度
 
 ## 架构
 

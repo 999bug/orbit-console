@@ -1,7 +1,10 @@
 package com.orbit.hadoop.worker;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orbit.hadoop.config.WorkerProperties;
+import com.orbit.hadoop.job.JobProgress;
 import com.orbit.hadoop.model.EnrollmentResponse;
 import com.orbit.hadoop.model.JobResult;
 import com.orbit.hadoop.model.WorkerInfo;
@@ -88,6 +91,24 @@ public class ControlPlaneClient {
         return Optional.of(readBody(response, WorkerJob.class, "next job"));
     }
 
+    public boolean reportProgress(String workerToken, String jobId, JobProgress.Snapshot snapshot) {
+        if (jobId == null || jobId.isBlank() || snapshot == null) {
+            throw new ControlPlaneException("job id and progress are required", 0, false);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("dispatch_token", snapshot.dispatchToken());
+        body.put("processed", snapshot.processed());
+        body.put("deleted", snapshot.deleted());
+        body.put("failed", snapshot.failed());
+        body.put("total_estimate", snapshot.totalEstimate());
+        body.put("message", snapshot.message());
+        String encodedId = URLEncoder.encode(jobId, StandardCharsets.UTF_8).replace("+", "%20");
+        Response response = send("PATCH", "/api/worker/jobs/" + encodedId + "/progress", workerToken, body);
+        requireStatus(response, "report progress", 200);
+        ProgressResponse progress = readBody(response, ProgressResponse.class, "progress");
+        return progress.cancelRequested();
+    }
+
     public void submitResult(String workerToken, String jobId, JobResult result) {
         if (jobId == null || jobId.isBlank()) {
             throw new ControlPlaneException("job id is required for result submission", 0, false);
@@ -111,8 +132,8 @@ public class ControlPlaneClient {
         }
         if (body != null) {
             try {
-                builder.header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body)));
+                builder.header("Content-Type", "application/json");
+                builder.method(method, HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body)));
             } catch (IOException e) {
                 throw new ControlPlaneException("worker could not encode a control plane request", 0, false, e);
             }
@@ -193,6 +214,10 @@ public class ControlPlaneClient {
         } catch (Exception e) {
             throw new IllegalArgumentException("ORBIT_WORKER_SERVER must be a valid HTTP(S) URL", e);
         }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record ProgressResponse(@JsonProperty("cancel_requested") boolean cancelRequested) {
     }
 
     private record Response(int statusCode, String body) {

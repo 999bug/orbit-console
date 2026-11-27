@@ -2,6 +2,7 @@ package com.orbit.hadoop.kudu;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.orbit.hadoop.config.KuduProperties;
+import com.orbit.hadoop.job.JobProgress;
 import com.orbit.hadoop.model.MutationResult;
 import com.orbit.hadoop.model.WorkerException;
 import org.apache.kudu.ColumnSchema;
@@ -16,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -39,6 +41,11 @@ public class KuduSessionTemplate {
 
     public MutationResult apply(String tableName, String opRaw, List<Map<String, JsonNode>> rows,
                                 boolean stopOnError) {
+        return apply(tableName, opRaw, rows, stopOnError, null);
+    }
+
+    public MutationResult apply(String tableName, String opRaw, List<Map<String, JsonNode>> rows,
+                                boolean stopOnError, JobProgress progress) {
         requireWritableTable(tableName);
         if (rows == null || rows.isEmpty()) {
             throw WorkerException.badRequest("rows must not be empty");
@@ -50,18 +57,25 @@ public class KuduSessionTemplate {
         if (!List.of("INSERT", "UPSERT", "UPDATE", "DELETE").contains(op)) {
             throw WorkerException.badRequest("unsupported mutation operation: " + opRaw);
         }
+        if (progress != null) {
+            progress.checkCanceled();
+        }
 
         KuduTable table = connection.table(tableName);
         Schema schema = table.getSchema();
-        int batchSize = Math.max(1, props.getWrite().getBatchSize());
+        // Kudu 的 mutation buffer 有上限，配置值不能绕过单次 5000 行的安全边界。
+        int batchSize = Math.min(MAX_ROWS_PER_REQUEST, Math.max(1, props.getWrite().getBatchSize()));
         Acc acc = new Acc();
-        List<Integer> pending = new ArrayList<>(batchSize);
+        List<Pending> pending = new ArrayList<>(batchSize);
         KuduSession session = connection.client().newSession();
-        session.setFlushMode(SessionConfiguration.FlushMode.MANUAL_FLUSH);
-        session.setMutationBufferSpace(batchSize);
-        session.setTimeoutMillis(connection.operationTimeoutMs());
         try {
+            session.setFlushMode(SessionConfiguration.FlushMode.MANUAL_FLUSH);
+            session.setMutationBufferSpace(batchSize);
+            session.setTimeoutMillis(connection.operationTimeoutMs());
             for (int index = 0; index < rows.size(); index++) {
+                if (progress != null) {
+                    progress.checkCanceled();
+                }
                 Map<String, JsonNode> values = rows.get(index);
                 if (values == null) {
                     acc.fail(index, "-", "row data is null");
@@ -74,7 +88,7 @@ public class KuduSessionTemplate {
                     Operation operation = buildOperation(table, op);
                     fill(operation.getRow(), schema, values, op);
                     session.apply(operation);
-                    pending.add(index);
+                    pending.add(new Pending(index, operation));
                 } catch (Exception e) {
                     acc.fail(index, keyOf(schema, values), safeMessage(e));
                     if (stopOnError) {
@@ -89,6 +103,12 @@ public class KuduSessionTemplate {
                 }
             }
             flush(session, pending, acc);
+        } catch (WorkerException canceled) {
+            if ("JOB_CANCELED".equals(canceled.getCode())) {
+                // 已进入 session 的当前批不能丢弃；结算后关闭，再向上传播取消。
+                flush(session, pending, acc);
+            }
+            throw canceled;
         } finally {
             try {
                 session.close();
@@ -155,7 +175,7 @@ public class KuduSessionTemplate {
         return key.append(')').toString();
     }
 
-    private void flush(KuduSession session, List<Integer> pending, Acc acc) {
+    private void flush(KuduSession session, List<Pending> pending, Acc acc) {
         if (pending.isEmpty()) {
             return;
         }
@@ -164,27 +184,33 @@ public class KuduSessionTemplate {
             responses = session.flush();
         } catch (Exception e) {
             WorkerException translated = KuduErrors.translate(e, "flush mutation");
-            for (Integer rowIndex : pending) {
-                acc.fail(rowIndex, "-", translated.getMessage());
+            for (Pending item : pending) {
+                acc.fail(item.index(), "-", translated.getMessage());
             }
             pending.clear();
             return;
         }
         if (responses == null) {
-            for (Integer rowIndex : pending) {
-                acc.fail(rowIndex, "-", "Kudu returned no mutation response");
+            for (Pending item : pending) {
+                acc.fail(item.index(), "-", "Kudu returned no mutation response");
             }
             pending.clear();
             return;
         }
+        Map<Operation, Integer> indexes = new IdentityHashMap<>();
+        for (Pending item : pending) {
+            indexes.put(item.operation(), item.index());
+        }
         for (int index = 0; index < pending.size(); index++) {
-            int rowIndex = pending.get(index);
+            Pending item = pending.get(index);
             OperationResponse response = index < responses.size() ? responses.get(index) : null;
             if (response == null) {
-                acc.fail(rowIndex, "-", "Kudu returned no mutation response");
+                acc.fail(item.index(), "-", "Kudu returned no mutation response");
             } else if (response.hasRowError()) {
-                acc.fail(rowIndex, "-", response.getRowError() == null
-                        ? "mutation failed" : safeMessage(response.getRowError().toString()));
+                var rowError = response.getRowError();
+                Integer errorIndex = rowError == null ? null : indexes.get(rowError.getOperation());
+                acc.fail(errorIndex == null ? item.index() : errorIndex, "-", rowError == null
+                        ? "mutation failed" : safeMessage(rowError.toString()));
             } else {
                 acc.applied++;
             }
@@ -204,6 +230,9 @@ public class KuduSessionTemplate {
         String normalizedMessage = message == null || message.isBlank() ? fallback : message;
         String normalized = normalizedMessage.replace('\r', ' ').replace('\n', ' ').trim();
         return normalized.length() > 1000 ? normalized.substring(0, 1000) : normalized;
+    }
+
+    private record Pending(int index, Operation operation) {
     }
 
     private static final class Acc {

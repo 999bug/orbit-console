@@ -33,6 +33,50 @@ function inputValue(value: unknown, column: KuduColumnDef): string {
   return String(value);
 }
 
+function MicrosInput({
+  value,
+  onChange,
+  disabled,
+}: {
+  value?: string;
+  onChange?: (value: string) => void;
+  disabled: boolean;
+}) {
+  const [mode, setMode] = useState<'datetime' | 'micros'>('datetime');
+  const dateValue = value && !/^-?\d+$/.test(value) ? value : microsToLocalInput(value);
+  const microsValue = value?.includes('T') ? localInputToMicros(value) ?? '' : value ?? '';
+  return (
+    <Space.Compact block>
+      <Select
+        aria-label="UNIXTIME_MICROS 输入方式"
+        value={mode}
+        disabled={disabled}
+        onChange={setMode}
+        options={[{ value: 'datetime', label: '日期时间' }, { value: 'micros', label: '微秒' }]}
+        style={{ width: 96 }}
+      />
+      {mode === 'datetime' ? (
+        <Input
+          type="datetime-local"
+          step={0.000001}
+          value={dateValue}
+          disabled={disabled}
+          placeholder="精确到微秒"
+          onChange={(event) => onChange?.(event.target.value)}
+        />
+      ) : (
+        <Input
+          className="mono"
+          value={microsValue}
+          disabled={disabled}
+          placeholder="UNIXTIME_MICROS 整数"
+          onChange={(event) => onChange?.(event.target.value)}
+        />
+      )}
+    </Space.Compact>
+  );
+}
+
 function ValueInput({
   form,
   column,
@@ -66,7 +110,7 @@ function ValueInput({
     );
   }
   if (column.type === 'DATE') return <Input type="date" {...common} />;
-  if (column.type === 'UNIXTIME_MICROS') return <Input type="datetime-local" step={1} {...common} />;
+  if (column.type === 'UNIXTIME_MICROS') return <MicrosInput value={value} onChange={onChange} disabled={common.disabled} />;
   if (column.type === 'BINARY') return <Input.TextArea rows={2} {...common} />;
   return <Input className={['STRING', 'VARCHAR'].includes(column.type) ? 'mono' : undefined} {...common} />;
 }

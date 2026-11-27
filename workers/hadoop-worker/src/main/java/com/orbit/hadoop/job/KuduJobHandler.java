@@ -9,10 +9,15 @@ import com.orbit.hadoop.model.ClusterConfig;
 import com.orbit.hadoop.model.CreateTableRequest;
 import com.orbit.hadoop.model.JobCluster;
 import com.orbit.hadoop.model.JobResult;
+import com.orbit.hadoop.model.MaintenanceRequest;
+import com.orbit.hadoop.model.MaintenanceResult;
 import com.orbit.hadoop.model.MutationRequest;
 import com.orbit.hadoop.model.MutationResult;
 import com.orbit.hadoop.model.QueryRequest;
+import com.orbit.hadoop.model.TableCompareRequest;
 import com.orbit.hadoop.model.TableRequests;
+import com.orbit.hadoop.model.TestRunRequest;
+import com.orbit.hadoop.model.TestRunResult;
 import com.orbit.hadoop.model.WorkerError;
 import com.orbit.hadoop.model.WorkerException;
 import com.orbit.hadoop.model.WorkerJob;
@@ -45,10 +50,15 @@ public class KuduJobHandler {
             "kudu.table.query",
             "kudu.table.create",
             "kudu.table.drop",
+            "kudu.tables.drop",
+            "kudu.table.truncate",
             "kudu.table.rename",
             "kudu.table.columns.add",
             "kudu.table.columns.drop",
-            "kudu.rows.mutate"
+            "kudu.rows.mutate",
+            "kudu.test.run",
+            "kudu.compare.run",
+            "kudu.table.replicas"
     );
 
     private final KuduRuntimeFactory runtimeFactory;
@@ -67,22 +77,41 @@ public class KuduJobHandler {
     }
 
     public JobResult handle(WorkerJob job) {
+        JobProgress progress = job == null || job.id() == null || job.dispatchToken() == null
+                ? null : new JobProgress(job.id(), job.dispatchToken());
+        return handle(job, progress);
+    }
+
+    public JobResult handle(WorkerJob job, JobProgress progress) {
         String dispatchToken = job == null ? null : job.dispatchToken();
         try {
             validateEnvelope(job);
             requireNotExpired(job.expiresAt());
-            ClusterConfig config = clusterConfig(job);
-            return execute(job, config, dispatchToken);
+            if (progress != null) {
+                progress.checkCanceled();
+            }
+            ClusterConfig config = clusterConfig(job.payload().cluster());
+            JobResult result = execute(job, config, dispatchToken, progress);
+            if (progress != null && progress.cancelRequested() && !"canceled".equals(result.status())) {
+                return JobResult.canceled(new WorkerError("JOB_CANCELED", "job was canceled", false), dispatchToken);
+            }
+            return result;
         } catch (WorkerException e) {
+            if ("JOB_CANCELED".equals(e.getCode())) {
+                return JobResult.canceled(e.toError(), dispatchToken);
+            }
             return JobResult.failure(e.toError(), dispatchToken);
         } catch (Exception e) {
+            if (progress != null && progress.cancelRequested()) {
+                return JobResult.canceled(new WorkerError("JOB_CANCELED", "job was canceled", false), dispatchToken);
+            }
             log.error("unexpected failure while handling job {}", job == null ? null : job.id(), e);
             return JobResult.failure(new WorkerError("INTERNAL", "worker could not execute the job", false),
                     dispatchToken);
         }
     }
 
-    private JobResult execute(WorkerJob job, ClusterConfig config, String dispatchToken) {
+    private JobResult execute(WorkerJob job, ClusterConfig config, String dispatchToken, JobProgress progress) {
         try (KuduRuntime runtime = runtimeFactory.create(config)) {
             String operation = job.operation().trim().toLowerCase(Locale.ROOT);
             return switch (operation) {
@@ -104,7 +133,7 @@ public class KuduJobHandler {
                 case "kudu.table.query" -> {
                     TableRequests.Table request = bind(job, TableRequests.Table.class, true);
                     QueryRequest query = bind(job, QueryRequest.class, true);
-                    yield success(runtime.rows().query(requireTable(request.table()), query), dispatchToken);
+                    yield success(runtime.rows().query(requireTable(request.table()), query, progress), dispatchToken);
                 }
                 case "kudu.table.create" -> {
                     CreateTableRequest request = bind(job, CreateTableRequest.class, true);
@@ -115,6 +144,14 @@ public class KuduJobHandler {
                     TableRequests.Drop request = bind(job, TableRequests.Drop.class, true);
                     runtime.ddl().drop(requireTable(request.table()), request.confirm());
                     yield success(Map.of("table", request.table().trim(), "dropped", true), dispatchToken);
+                }
+                case "kudu.tables.drop" -> {
+                    MaintenanceRequest.TablesDrop request = bind(job, MaintenanceRequest.TablesDrop.class, true);
+                    yield maintenanceResult(runtime.maintenance().drop(request, progress), dispatchToken);
+                }
+                case "kudu.table.truncate" -> {
+                    MaintenanceRequest.Truncate request = bind(job, MaintenanceRequest.Truncate.class, true);
+                    yield maintenanceResult(runtime.maintenance().truncate(request, progress), dispatchToken);
                 }
                 case "kudu.table.rename" -> {
                     TableRequests.Rename request = bind(job, TableRequests.Rename.class, true);
@@ -136,9 +173,27 @@ public class KuduJobHandler {
                 case "kudu.rows.mutate" -> {
                     TableRequests.Mutate request = bind(job, TableRequests.Mutate.class, true);
                     MutationResult result = runtime.rows().mutate(requireTable(request.table()),
-                            new MutationRequest(request.op(), request.rows(), request.stopOnError()));
+                            new MutationRequest(request.op(), request.rows(), request.stopOnError()), progress);
                     yield mutationResult(result, dispatchToken);
                 }
+                case "kudu.test.run" -> {
+                    TestRunRequest request = bind(job, TestRunRequest.class, true);
+                    yield testResult(runtime.testActions().run(request, progress), dispatchToken);
+                }
+                case "kudu.compare.run" -> {
+                    TableCompareRequest request = bind(job, TableCompareRequest.class, true);
+                    JobCluster target = requireTargetCluster(job);
+                    ClusterConfig targetConfig = clusterConfig(target);
+                    if (progress != null) {
+                        progress.checkCanceled();
+                    }
+                    try (KuduRuntime right = runtimeFactory.create(targetConfig)) {
+                        yield success(runtime.compare().compare(runtime.connection(), right.connection(), config,
+                                targetConfig, request, progress), dispatchToken);
+                    }
+                }
+                case "kudu.table.replicas" -> throw WorkerException.unsupported(
+                        "Kudu Client 1.17.1 does not support changing table replica counts");
                 default -> throw WorkerException.unsupported("unsupported operation: " + job.operation());
             };
         }
@@ -154,6 +209,22 @@ public class KuduJobHandler {
         details.put("error", error);
         details.put("mutation", result);
         return new JobResult("failed", details, error.code() + ": " + message, dispatchToken);
+    }
+
+    private JobResult maintenanceResult(MaintenanceResult result, String dispatchToken) {
+        if (result.failed() == 0) {
+            return success(result, dispatchToken);
+        }
+        String message = result.failed() + " maintenance operation(s) failed";
+        return new JobResult("failed", result, "MAINTENANCE_PARTIAL_FAILURE: " + message, dispatchToken);
+    }
+
+    private JobResult testResult(TestRunResult result, String dispatchToken) {
+        if (result.tables().stream().allMatch(table -> table.failed() == 0)) {
+            return success(result, dispatchToken);
+        }
+        long failed = result.tables().stream().mapToLong(table -> table.failed()).sum();
+        return new JobResult("failed", result, "TEST_PARTIAL_FAILURE: " + failed + " failure(s)", dispatchToken);
     }
 
     private JobResult success(Object result, String dispatchToken) {
@@ -197,10 +268,36 @@ public class KuduJobHandler {
                 || KuduConnectionManager.normalize(cluster.config().masters()).isEmpty()) {
             throw WorkerException.badRequest("Kudu masters must use host:port[,host:port] format");
         }
+        if ("kudu.compare.run".equals(operation)) {
+            validateTargetCluster(job.targetCluster());
+        }
     }
 
-    private ClusterConfig clusterConfig(WorkerJob job) {
-        JobCluster cluster = job.payload().cluster();
+    private static void validateTargetCluster(JobCluster cluster) {
+        if (cluster == null) {
+            throw WorkerException.badRequest("target_cluster is required for cross-cluster compare");
+        }
+        if (cluster.id() == null || cluster.id().isBlank()) {
+            throw WorkerException.badRequest("target cluster id is required");
+        }
+        if (!"kudu".equalsIgnoreCase(cluster.type())) {
+            throw WorkerException.unsupported("unsupported target cluster type: " + cluster.type());
+        }
+        if (cluster.config() == null) {
+            throw WorkerException.badRequest("target cluster config must not be null");
+        }
+        if (cluster.config().masters() == null || cluster.config().masters().isBlank()
+                || KuduConnectionManager.normalize(cluster.config().masters()).isEmpty()) {
+            throw WorkerException.badRequest("target Kudu masters must use host:port[,host:port] format");
+        }
+    }
+
+    private static JobCluster requireTargetCluster(WorkerJob job) {
+        validateTargetCluster(job.targetCluster());
+        return job.targetCluster();
+    }
+
+    private ClusterConfig clusterConfig(JobCluster cluster) {
         var source = cluster.config();
         String id = cluster.id();
         String name = cluster.name();

@@ -17,7 +17,13 @@ import (
 )
 
 func openDatabase(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path)
+	dsn := path
+	if !strings.Contains(dsn, "?") {
+		dsn += "?_txlock=immediate"
+	} else if !strings.Contains(dsn, "_txlock=") {
+		dsn += "&_txlock=immediate"
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -184,13 +190,58 @@ func migrate(db *sql.DB) error {
 			cluster_id INTEGER NOT NULL REFERENCES clusters(id) ON DELETE CASCADE,
 			operation TEXT NOT NULL,
 			payload TEXT NOT NULL,
-			status TEXT NOT NULL DEFAULT 'pending',
+			status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'dispatched', 'running', 'success', 'failed', 'canceled')),
 			dispatch_token TEXT NOT NULL DEFAULT '',
 			result TEXT,
 			error TEXT NOT NULL DEFAULT '',
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			lease_expires_at DATETIME
+			lease_expires_at DATETIME,
+			progress_processed INTEGER NOT NULL DEFAULT 0,
+			progress_deleted INTEGER NOT NULL DEFAULT 0,
+			progress_failed INTEGER NOT NULL DEFAULT 0,
+			progress_total_estimate INTEGER NOT NULL DEFAULT 0,
+			progress_message TEXT NOT NULL DEFAULT '',
+			cancel_requested INTEGER NOT NULL DEFAULT 0,
+			idempotency_key TEXT NOT NULL DEFAULT '',
+			attempt INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS kudu_resource_locks (
+			cluster_id INTEGER NOT NULL,
+			resource_key TEXT NOT NULL,
+			job_id TEXT NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
+			acquired_at DATETIME NOT NULL,
+			lease_expires_at DATETIME,
+			PRIMARY KEY(cluster_id, resource_key)
+		)`,
+		`CREATE TABLE IF NOT EXISTS kudu_test_schedules (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			cluster_id INTEGER NOT NULL REFERENCES clusters(id) ON DELETE CASCADE,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			interval_seconds INTEGER NOT NULL,
+			max_runs INTEGER,
+			end_at_ms INTEGER,
+			tables TEXT NOT NULL DEFAULT '[]',
+			actions TEXT NOT NULL DEFAULT '{}',
+			run_count INTEGER NOT NULL DEFAULT 0,
+			next_run_at_ms INTEGER,
+			last_run_at_ms INTEGER,
+			last_state TEXT NOT NULL DEFAULT '',
+			last_message TEXT NOT NULL DEFAULT '',
+			created_at_ms INTEGER NOT NULL,
+			updated_at_ms INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS kudu_test_schedule_runs (
+			id TEXT PRIMARY KEY,
+			schedule_id TEXT NOT NULL REFERENCES kudu_test_schedules(id) ON DELETE CASCADE,
+			job_id TEXT NOT NULL DEFAULT '',
+			trigger TEXT NOT NULL,
+			started_at_ms INTEGER NOT NULL,
+			finished_at_ms INTEGER,
+			state TEXT NOT NULL,
+			message TEXT NOT NULL DEFAULT '',
+			tables TEXT NOT NULL DEFAULT '[]'
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_tasks_host ON change_tasks(host_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_commands_host_status ON commands(host_id, status, created_at)`,
@@ -199,6 +250,11 @@ func migrate(db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_worker_jobs_pending ON worker_jobs(worker_id, status, created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_worker_jobs_cluster ON worker_jobs(cluster_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_kudu_locks_job ON kudu_resource_locks(job_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_kudu_schedules_due ON kudu_test_schedules(enabled, next_run_at_ms)`,
+		`CREATE INDEX IF NOT EXISTS idx_kudu_schedule_runs_schedule ON kudu_test_schedule_runs(schedule_id, started_at_ms DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_kudu_schedule_runs_job ON kudu_test_schedule_runs(job_id)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_kudu_schedule_runs_unique_job ON kudu_test_schedule_runs(job_id) WHERE job_id <> ''`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {
@@ -214,10 +270,24 @@ func migrate(db *sql.DB) error {
 		{table: "commands", name: "dispatched_at", definition: "DATETIME"},
 		{table: "commands", name: "lease_expires_at", definition: "DATETIME"},
 		{table: "commands", name: "dispatch_token", definition: "TEXT NOT NULL DEFAULT ''"},
+		{table: "worker_jobs", name: "progress_processed", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{table: "worker_jobs", name: "progress_deleted", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{table: "worker_jobs", name: "progress_failed", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{table: "worker_jobs", name: "progress_total_estimate", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{table: "worker_jobs", name: "progress_message", definition: "TEXT NOT NULL DEFAULT ''"},
+		{table: "worker_jobs", name: "cancel_requested", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{table: "worker_jobs", name: "idempotency_key", definition: "TEXT NOT NULL DEFAULT ''"},
+		{table: "worker_jobs", name: "attempt", definition: "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if err := addColumnIfMissing(db, column.table, column.name, column.definition); err != nil {
 			return fmt.Errorf("migrate: %w", err)
 		}
+	}
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_jobs_idempotency ON worker_jobs(worker_id, idempotency_key) WHERE idempotency_key <> ''`); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	if _, err := db.Exec(`UPDATE worker_jobs SET attempt = 1 WHERE attempt = 0 AND status IN ('dispatched', 'running')`); err != nil {
+		return fmt.Errorf("migrate: %w", err)
 	}
 	return nil
 }

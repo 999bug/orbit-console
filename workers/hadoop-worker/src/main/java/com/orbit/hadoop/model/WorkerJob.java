@@ -13,8 +13,15 @@ public record WorkerJob(
         String operation,
         Payload payload,
         String dispatchToken,
-        String expiresAt
+        String expiresAt,
+        JobCluster targetCluster
 ) {
+
+    /** 保留旧六字段构造调用，target_cluster 仅跨集群比对需要。 */
+    public WorkerJob(String id, Long clusterId, String operation, Payload payload,
+                     String dispatchToken, String expiresAt) {
+        this(id, clusterId, operation, payload, dispatchToken, expiresAt, null);
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Payload(JobCluster cluster, JsonNode request) {

@@ -52,6 +52,7 @@ type Server struct {
 	commandWait map[string]chan shared.CommandResult
 	done        chan struct{}
 	closeOnce   sync.Once
+	background  sync.WaitGroup
 }
 
 type rowScanner interface {
@@ -113,6 +114,10 @@ func NewServer(cfg Config) (*Server, error) {
 		commandWait: make(map[string]chan shared.CommandResult),
 		done:        make(chan struct{}),
 	}
+	if err := s.recoverWorkerState(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("recover worker state: %w", err)
+	}
 	s.httpServer = &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           s.routes(),
@@ -120,7 +125,15 @@ func NewServer(cfg Config) (*Server, error) {
 		IdleTimeout:       90 * time.Second,
 		MaxHeaderBytes:    2 << 20,
 	}
-	go s.cleanupLoop()
+	s.background.Add(2)
+	go func() {
+		defer s.background.Done()
+		s.cleanupLoop()
+	}()
+	go func() {
+		defer s.background.Done()
+		s.kuduMaintenanceLoop()
+	}()
 	return s, nil
 }
 
@@ -186,10 +199,20 @@ func (s *Server) routes() http.Handler {
 
 	mux.HandleFunc("GET /api/jobs", s.handleJobs)
 	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
+	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.handleCancelJob)
+
+	mux.HandleFunc("GET /api/kudu/test-schedules", s.handleKuduTestSchedules)
+	mux.HandleFunc("POST /api/kudu/test-schedules", s.handleCreateKuduTestSchedule)
+	mux.HandleFunc("PUT /api/kudu/test-schedules/{id}", s.handleUpdateKuduTestSchedule)
+	mux.HandleFunc("DELETE /api/kudu/test-schedules/{id}", s.handleDeleteKuduTestSchedule)
+	mux.HandleFunc("POST /api/kudu/test-schedules/{id}/run", s.handleRunKuduTestSchedule)
+	mux.HandleFunc("POST /api/kudu/test-schedules/{id}/toggle", s.handleToggleKuduTestSchedule)
+	mux.HandleFunc("GET /api/kudu/test-schedules/{id}/runs", s.handleKuduTestScheduleRuns)
 
 	mux.HandleFunc("POST /api/worker/enroll", s.handleWorkerEnroll)
 	mux.HandleFunc("POST /api/worker/heartbeat", s.handleWorkerHeartbeat)
 	mux.HandleFunc("GET /api/worker/jobs/next", s.handleWorkerNextJob)
+	mux.HandleFunc("PATCH /api/worker/jobs/{id}/progress", s.handleWorkerJobProgress)
 	mux.HandleFunc("POST /api/worker/jobs/{id}/result", s.handleWorkerJobResult)
 	mux.HandleFunc("GET /api/worker/download", s.handleWorkerDownload)
 
@@ -244,6 +267,7 @@ func (s *Server) ListenAndServe() error {
 
 func (s *Server) Close() error {
 	s.closeOnce.Do(func() { close(s.done) })
+	s.background.Wait()
 	return s.db.Close()
 }
 
@@ -279,7 +303,7 @@ func (s *Server) cleanupLoop() {
 			}
 			_, _ = s.db.Exec(`UPDATE commands SET status = 'expired', updated_at = ? WHERE status IN ('pending', 'dispatched') AND expires_at < ?`, now, now)
 			_, _ = s.db.Exec(`DELETE FROM commands WHERE created_at < ?`, time.Now().Add(-7*24*time.Hour).UTC())
-			_, _ = s.db.Exec(`DELETE FROM worker_jobs WHERE created_at < ?`, time.Now().Add(-7*24*time.Hour).UTC())
+			_, _ = s.db.Exec(`DELETE FROM worker_jobs WHERE created_at < ? AND status IN ('success', 'failed', 'canceled')`, time.Now().Add(-7*24*time.Hour).UTC())
 		}
 	}
 }

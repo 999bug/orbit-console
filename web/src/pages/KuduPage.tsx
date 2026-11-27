@@ -2,6 +2,7 @@ import {
   ApiOutlined,
   DatabaseOutlined,
   DeleteOutlined,
+  DownOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -14,8 +15,10 @@ import {
   App,
   Button,
   Card,
+  Checkbox,
   Col,
   Descriptions,
+  Dropdown,
   Empty,
   Form,
   Input,
@@ -33,13 +36,18 @@ import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AddColumnModal } from '@/components/kudu/AddColumnModal';
+import { AdvancedTab } from '@/components/kudu/AdvancedTab';
 import { CreateTableModal } from '@/components/kudu/CreateTableModal';
+import { DropPatternModal } from '@/components/kudu/DropPatternModal';
+import { KuduSectionNav } from '@/components/kudu/KuduSectionNav';
+import { PartitionTab } from '@/components/kudu/PartitionTab';
 import { RowEditorDrawer } from '@/components/kudu/RowEditorDrawer';
 import type { RowMutationPayload } from '@/components/kudu/RowEditorDrawer';
 import { PageState } from '@/components/PageState';
 import { StatusTag } from '@/components/StatusTag';
-import { ApiError, api, runJob } from '@/lib/api';
+import { api, partialMutationResult, runJob } from '@/lib/api';
 import { formatBytes, formatCount, kuduCellDisplay } from '@/lib/format';
+import { createIdempotencyKey, isKuduWorker, isSystemTableSummary, KUDU_OPERATIONS } from '@/lib/kudu';
 import type {
   Cluster,
   Job,
@@ -72,14 +80,6 @@ function errorText(reason: unknown, fallback: string): string {
   return reason instanceof Error ? reason.message : fallback;
 }
 
-function partialMutation(reason: unknown): KuduMutationResult | undefined {
-  if (!(reason instanceof ApiError) || !reason.payload || typeof reason.payload !== 'object') return undefined;
-  const result = (reason.payload as { result?: unknown }).result;
-  if (!result || typeof result !== 'object') return undefined;
-  const mutation = result as Partial<KuduMutationResult>;
-  return typeof mutation.applied === 'number' && typeof mutation.failed === 'number' ? mutation as KuduMutationResult : undefined;
-}
-
 function isAbort(reason: unknown): boolean {
   return reason instanceof DOMException && reason.name === 'AbortError';
 }
@@ -100,13 +100,6 @@ function saveNumber(key: string, value?: number) {
   } catch {
     // Storage is optional; the current session still works without it.
   }
-}
-
-function isKuduWorker(worker: Worker): boolean {
-  return worker.status.toLowerCase() === 'online' && worker.capabilities.some((capability) => {
-    const value = capability.toLowerCase();
-    return value === 'kudu' || value.startsWith('kudu.');
-  });
 }
 
 function filterOperations(column?: KuduColumnDef): string[] {
@@ -170,6 +163,7 @@ export function KuduPage() {
   const [tablesLoading, setTablesLoading] = useState(false);
   const [tablesError, setTablesError] = useState<string>();
   const [tableSearch, setTableSearch] = useState('');
+  const [dbFilter, setDbFilter] = useState<string>();
   const [selectedTable, setSelectedTable] = useState<string>();
   const [detail, setDetail] = useState<KuduTableDetail>();
   const [detailLoading, setDetailLoading] = useState(false);
@@ -193,7 +187,11 @@ export function KuduPage() {
   const [renameForm] = Form.useForm<{ newName: string }>();
   const [dropTarget, setDropTarget] = useState<string>();
   const [dropConfirmation, setDropConfirmation] = useState('');
+  const [dropAcknowledged, setDropAcknowledged] = useState(false);
+  const [dropIdempotencyKey, setDropIdempotencyKey] = useState('');
   const [dropError, setDropError] = useState<string>();
+  const [patternMode, setPatternMode] = useState<'prefix' | 'suffix' | null>(null);
+  const [patternIdempotencyKey, setPatternIdempotencyKey] = useState('');
 
   const kuduClusters = useMemo(() => clusters.filter((cluster) => cluster.type === 'kudu' && cluster.enabled), [clusters]);
   const kuduWorkers = useMemo(() => workers.filter(isKuduWorker), [workers]);
@@ -239,6 +237,7 @@ export function KuduPage() {
     label: string,
     operation: string,
     payload: unknown,
+    idempotencyKey?: string,
   ): Promise<T> => {
     if (!metadataReady) throw new Error('集群和 Worker 信息尚未加载完成');
     if (clusterId === undefined || workerId === undefined) throw new Error('请先选择集群和在线 Kudu Worker');
@@ -252,6 +251,7 @@ export function KuduPage() {
       return await runJob<T>(workerId, { cluster_id: clusterId, operation, payload }, {
         signal: controller.signal,
         onUpdate: setActiveJob,
+        idempotencyKey,
       });
     } finally {
       if (operationSequence.current === sequence) {
@@ -261,12 +261,40 @@ export function KuduPage() {
     }
   }, [clusterId, metadataReady, workerId]);
 
+  const openDropTable = (table: string) => {
+    setDropTarget(table);
+    setDropConfirmation('');
+    setDropAcknowledged(false);
+    setDropIdempotencyKey(createIdempotencyKey('drop-table'));
+    setDropError(undefined);
+  };
+
   const tableRows = useMemo(() => tableList?.dbs.flatMap((group) => group.tables) ?? [], [tableList]);
+  const openPattern = (mode: 'prefix' | 'suffix') => {
+    setPatternMode(mode);
+    setPatternIdempotencyKey(createIdempotencyKey(mode));
+  };
+  const submitPattern = async (mode: 'prefix' | 'suffix', pattern: string) => {
+    await runOperation(mode === 'prefix' ? '按前缀删表' : '按后缀删表', KUDU_OPERATIONS.tablesDrop, {
+      mode: mode.toUpperCase(),
+      value: pattern,
+      confirm: pattern,
+      acknowledge: true,
+    }, patternIdempotencyKey);
+    message.success(`已提交${mode === 'prefix' ? '前缀' : '后缀'}删除任务`);
+    setPatternMode(null);
+    setSelectedTable(undefined);
+    setDetail(undefined);
+    setQueryResult(undefined);
+    await loadTables();
+  };
   const filteredTables = useMemo(() => {
     const keyword = tableSearch.trim().toLowerCase();
-    if (!keyword) return tableRows;
-    return tableRows.filter((table) => [table.name, table.shortName, table.db].some((value) => value?.toLowerCase().includes(keyword)));
-  }, [tableRows, tableSearch]);
+    return tableRows.filter((table) => {
+      if (dbFilter && table.db !== dbFilter) return false;
+      return !keyword || [table.name, table.shortName, table.db].some((value) => value?.toLowerCase().includes(keyword));
+    });
+  }, [dbFilter, tableRows, tableSearch]);
 
   const loadTables = useCallback(async () => {
     const requestId = ++tablesRequest.current;
@@ -297,6 +325,7 @@ export function KuduPage() {
     setDetail(undefined);
     setDetailError(undefined);
     setTableList(undefined);
+    setDbFilter(undefined);
     setQueryResult(undefined);
     setQueryError(undefined);
     setQueried(false);
@@ -470,13 +499,13 @@ export function KuduPage() {
 
   const performDropTable = async () => {
     if (!dropTarget) return;
-    if (dropConfirmation !== dropTarget) {
-      setDropError('请原样输入完整表名以确认');
+    if (dropConfirmation !== dropTarget || !dropAcknowledged) {
+      setDropError('请原样输入完整表名并勾选不可恢复确认');
       return;
     }
     setDropError(undefined);
     try {
-      await runOperation('删除表', 'kudu.table.drop', { table: dropTarget, confirm: dropConfirmation });
+      await runOperation('删除表', 'kudu.table.drop', { table: dropTarget, confirm: dropConfirmation, acknowledge: true }, dropIdempotencyKey);
       message.success(`表已删除：${dropTarget}`);
       if (selectedTable === dropTarget) {
         setSelectedTable(undefined);
@@ -485,6 +514,7 @@ export function KuduPage() {
       }
       setDropTarget(undefined);
       setDropConfirmation('');
+      setDropAcknowledged(false);
       await loadTables();
     } catch (reason) {
       if (!isAbort(reason)) {
@@ -533,7 +563,7 @@ export function KuduPage() {
         stopOnError: false,
       });
     } catch (reason) {
-      const mutation = partialMutation(reason);
+      const mutation = partialMutationResult(reason);
       if (!mutation) throw reason;
       result = mutation;
     }
@@ -568,7 +598,7 @@ export function KuduPage() {
           else message.success('已删除 1 行');
           await queryTable(selectedTable, detail, filters, limit, offset);
         } catch (reason) {
-          const mutation = partialMutation(reason);
+          const mutation = partialMutationResult(reason);
           if (mutation) {
             message.error(mutation.errors?.[0]?.message || '行删除失败');
             await queryTable(selectedTable, detail, filters, limit, offset);
@@ -611,8 +641,8 @@ export function KuduPage() {
       render: (_, table) => (
         <Space size={0} wrap>
           <Button type="link" size="small" disabled={Boolean(busyOperation)} onClick={() => openTable(table)}>打开</Button>
-          <Button type="link" size="small" icon={<EditOutlined />} disabled={!canOperate || Boolean(busyOperation)} onClick={() => { setRenameTarget(table.name); setRenameError(undefined); renameForm.setFieldsValue({ newName: '' }); setRenameOpen(true); }}>重命名</Button>
-          <Button type="link" size="small" danger icon={<DeleteOutlined />} disabled={!canOperate || Boolean(busyOperation)} onClick={() => { setDropTarget(table.name); setDropConfirmation(''); setDropError(undefined); }}>删除</Button>
+          <Button type="link" size="small" icon={<EditOutlined />} disabled={isSystemTableSummary(table) || !canOperate || Boolean(busyOperation)} onClick={() => { setRenameTarget(table.name); setRenameError(undefined); renameForm.setFieldsValue({ newName: '' }); setRenameOpen(true); }}>重命名</Button>
+          <Button type="link" size="small" danger icon={<DeleteOutlined />} disabled={isSystemTableSummary(table) || !canOperate || Boolean(busyOperation)} onClick={() => openDropTable(table.name)}>删除</Button>
         </Space>
       ),
     },
@@ -677,14 +707,15 @@ export function KuduPage() {
       <div className="page-header">
         <div>
           <Typography.Title level={2} className="page-header__title">Kudu 工作台</Typography.Title>
-          <Typography.Text type="secondary">表结构、条件查询与行变更；操作经由控制平面异步下发</Typography.Text>
+          <Typography.Text type="secondary">检查表结构与分区，查询和变更数据，并跟踪每一次异步操作。</Typography.Text>
         </div>
         <Space wrap>
-          <Link to="/clusters" className="ant-btn ant-btn-default"><DatabaseOutlined />集群配置</Link>
+          <Link to="/clusters" className="ant-btn ant-btn-default"><DatabaseOutlined />集群与 Worker 管理</Link>
           <Button icon={<ReloadOutlined />} loading={metadataLoading} disabled={Boolean(busyOperation)} onClick={loadMetadata}>刷新集群 / Worker</Button>
         </Space>
       </div>
 
+      <KuduSectionNav />
       <Card className="content-card kudu-connection-card" variant="borderless" title="连接与执行节点">
         {metadataError && <Alert className="section-gap-small" type="error" showIcon message={metadataError} action={<Button onClick={loadMetadata}>重试</Button>} />}
         <div className="kudu-connection-bar">
@@ -769,20 +800,44 @@ export function KuduPage() {
             extra={(
               <Space>
                 <Button icon={<ReloadOutlined />} size="small" loading={tablesLoading} disabled={Boolean(busyOperation)} onClick={() => void loadTables()}>刷新</Button>
+                <Dropdown
+                  trigger={['click']}
+                  disabled={!canOperate || Boolean(busyOperation)}
+                  menu={{
+                    items: [
+                      { key: 'prefix', icon: <DeleteOutlined />, label: '按前缀删除', danger: true },
+                      { key: 'suffix', icon: <DeleteOutlined />, label: '按后缀删除', danger: true },
+                    ],
+                    onClick: ({ key }) => openPattern(key as 'prefix' | 'suffix'),
+                  }}
+                >
+                  <Button danger size="small" disabled={!canOperate || Boolean(busyOperation)}>批量删除<DownOutlined /></Button>
+                </Dropdown>
                 <Button type="primary" icon={<PlusOutlined />} size="small" disabled={!canOperate || Boolean(busyOperation)} onClick={() => setCreateOpen(true)}>新建表</Button>
               </Space>
             )}
           >
-            <Input.Search
-              allowClear
-              placeholder="搜索表名或库前缀"
-              value={tableSearch}
-              onChange={(event) => setTableSearch(event.target.value)}
-              prefix={<SearchOutlined />}
-              className="kudu-table-search"
-            />
+            <div className="kudu-table-toolbar">
+              <Input.Search
+                allowClear
+                placeholder="搜索表名或库"
+                value={tableSearch}
+                onChange={(event) => setTableSearch(event.target.value)}
+                prefix={<SearchOutlined />}
+                className="kudu-table-search"
+              />
+              <Select
+                aria-label="按逻辑库筛选"
+                allowClear
+                placeholder="全部逻辑库"
+                value={dbFilter}
+                onChange={setDbFilter}
+                style={{ width: 220 }}
+                options={(tableList?.dbs ?? []).map((group) => ({ value: group.db, label: `${group.db} · ${group.tableCount}` }))}
+              />
+            </div>
             <Typography.Text type="secondary" className="kudu-list-caption">
-              共 {filteredTables.length} 张表{tableList?.statsSource === 'MASTER_METRICS' ? ' · 行数/大小来自 Master 估算' : ''}
+              {dbFilter ? `${dbFilter} · ` : ''}共 {filteredTables.length} 张表{tableList?.statsSource === 'MASTER_METRICS' ? ' · 行数/大小来自 Master 估算' : ''}
             </Typography.Text>
             <PageState
               loading={tablesLoading}
@@ -818,7 +873,7 @@ export function KuduPage() {
                 <Space wrap>
                   <Button icon={<ReloadOutlined />} size="small" loading={detailLoading} disabled={Boolean(busyOperation)} onClick={() => void loadDetail(selectedTable, true)}>刷新</Button>
                   <Button icon={<EditOutlined />} size="small" disabled={readOnly || !canOperate || Boolean(busyOperation)} onClick={() => { setRenameTarget(selectedTable); setRenameError(undefined); renameForm.setFieldsValue({ newName: '' }); setRenameOpen(true); }}>重命名</Button>
-                  <Button danger icon={<DeleteOutlined />} size="small" disabled={readOnly || !canOperate || Boolean(busyOperation)} onClick={() => { setDropTarget(selectedTable); setDropConfirmation(''); setDropError(undefined); }}>删除表</Button>
+                  <Button danger icon={<DeleteOutlined />} size="small" disabled={readOnly || !canOperate || Boolean(busyOperation)} onClick={() => openDropTable(selectedTable)}>删除表</Button>
                 </Space>
               )}
             >
@@ -965,12 +1020,36 @@ export function KuduPage() {
                                   { key: 'impala', label: 'Impala 托管', children: detail.impalaManaged ? '是' : '否' },
                                   { key: 'stats-source', label: '统计来源', children: detail.stats?.source || '—' },
                                   { key: 'comment', label: '表注释', children: detail.comment || '—' },
-                                  { key: 'hash', label: 'Hash 分区', children: detail.partition?.hashPartitions?.length ? detail.partition.hashPartitions.map((partition) => `${partition.columns.join(', ')} → ${partition.buckets} 桶`).join('；') : '无' },
-                                  { key: 'range', label: 'Range 分区列', children: <span className="mono">{detail.partition?.rangeColumns?.join(', ') || '无'}</span> },
-                                  { key: 'tablets', label: 'Tablet（推算）', children: detail.partition?.estimatedTablets ?? '—' },
                                 ]}
                               />
                             </div>
+                          ),
+                        },
+                        {
+                          key: 'partition',
+                          label: '分区',
+                          children: <PartitionTab detail={detail} />,
+                        },
+                        {
+                          key: 'advanced',
+                          label: '高级',
+                          children: (
+                            <AdvancedTab
+                              detail={detail}
+                              tables={tableRows}
+                              disabled={readOnly || !canOperate}
+                              busyOperation={busyOperation}
+                              onRun={(operation, payload, label, idempotencyKey) => runOperation(label, operation, payload, idempotencyKey)}
+                              onChanged={async (refreshDetail = true) => {
+                                await loadTables();
+                                if (refreshDetail && selectedTable) await loadDetail(selectedTable, false);
+                              }}
+                              onDropped={() => {
+                                setSelectedTable(undefined);
+                                setDetail(undefined);
+                                setQueryResult(undefined);
+                              }}
+                            />
                           ),
                         },
                       ]}
@@ -983,6 +1062,13 @@ export function KuduPage() {
         </Col>
       </Row>
 
+      <DropPatternModal
+        mode={patternMode}
+        tables={tableRows}
+        busy={Boolean(busyOperation)}
+        onClose={() => setPatternMode(null)}
+        onSubmit={submitPattern}
+      />
       <CreateTableModal open={createOpen} onClose={() => setCreateOpen(false)} onSubmit={createTable} />
       <AddColumnModal open={addColumnOpen} onClose={() => setAddColumnOpen(false)} onSubmit={addColumn} />
       <RowEditorDrawer
@@ -1022,17 +1108,20 @@ export function KuduPage() {
         footer={(
           <Space>
             <Button disabled={Boolean(busyOperation)} onClick={() => { setDropTarget(undefined); setDropConfirmation(''); }}>取消</Button>
-            <Button danger type="primary" loading={busyOperation === '删除表'} disabled={dropConfirmation !== dropTarget} onClick={() => void performDropTable()}>永久删除</Button>
+            <Button danger type="primary" loading={busyOperation === '删除表'} disabled={dropConfirmation !== dropTarget || !dropAcknowledged} onClick={() => void performDropTable()}>永久删除</Button>
           </Space>
         )}
         width={560}
         destroyOnHidden
       >
         <Alert type="error" showIcon message={`将永久删除表 ${dropTarget ?? ''} 及其全部数据，此操作不可恢复。`} />
-        {dropError && <Alert className="section-gap-small" type="error" showIcon message={dropError} />}
+        {dropError && <Alert className="section-gap-small" type="error" showIcon message={dropError} description={<Link to="/kudu/jobs">前往任务中心确认任务状态</Link>} />}
         <Form layout="vertical" className="section-gap-small">
           <Form.Item label="输入完整表名确认">
             <Input className="mono" value={dropConfirmation} onChange={(event) => setDropConfirmation(event.target.value)} placeholder={dropTarget} autoFocus />
+          </Form.Item>
+          <Form.Item>
+            <Checkbox checked={dropAcknowledged} onChange={(event) => setDropAcknowledged(event.target.checked)}>我确认表及全部数据将永久删除，此操作不可恢复。</Checkbox>
           </Form.Item>
         </Form>
       </Modal>

@@ -54,4 +54,8 @@ public class WorkerException extends RuntimeException {
     public static WorkerException internal(String message, Throwable cause) {
         return new WorkerException("INTERNAL", message, false, cause);
     }
+
+    public static WorkerException canceled(String message) {
+        return new WorkerException("JOB_CANCELED", message, false);
+    }
 }

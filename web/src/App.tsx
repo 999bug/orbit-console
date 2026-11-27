@@ -10,6 +10,9 @@ import { AuditPage } from '@/pages/AuditPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { ClustersPage } from '@/pages/ClustersPage';
 import { KuduPage } from '@/pages/KuduPage';
+import { KuduComparePage } from '@/pages/KuduComparePage';
+import { KuduJobsPage } from '@/pages/KuduJobsPage';
+import { KuduTestOpsPage } from '@/pages/KuduTestOpsPage';
 import { WorkersPage } from '@/pages/WorkersPage';
 
 function RequireAuth() {
@@ -36,6 +39,9 @@ export function AppRoutes() {
           <Route path="/clusters" element={<ClustersPage />} />
           <Route path="/workers" element={<WorkersPage />} />
           <Route path="/kudu" element={<KuduPage />} />
+          <Route path="/kudu/compare" element={<KuduComparePage />} />
+          <Route path="/kudu/jobs" element={<KuduJobsPage />} />
+          <Route path="/kudu/test-ops" element={<KuduTestOpsPage />} />
           <Route path="/tasks" element={<TasksPage />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/audit" element={<AuditPage />} />

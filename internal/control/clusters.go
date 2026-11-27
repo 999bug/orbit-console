@@ -195,7 +195,7 @@ func (s *Server) handleTestCluster(w http.ResponseWriter, r *http.Request) {
 	}
 	job, err := s.createWorkerJob(user, r, worker.ID, cluster, cluster.Type+".cluster.test", json.RawMessage(`{}`))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeWorkerJobError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, job)

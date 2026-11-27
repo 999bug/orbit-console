@@ -3,6 +3,7 @@ package com.orbit.hadoop.worker;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orbit.hadoop.config.WorkerProperties;
+import com.orbit.hadoop.job.JobProgress;
 import com.orbit.hadoop.model.EnrollmentResponse;
 import com.orbit.hadoop.model.JobResult;
 import com.orbit.hadoop.model.WorkerInfo;
@@ -144,6 +145,54 @@ class ControlPlaneClientTest {
         assertEquals("dispatch-1", body.get().get("dispatch_token").asText());
         assertEquals(2, body.get().get("result").get("totalTables").asInt());
         assertFalse(body.get().has("error"));
+    }
+
+    @Test
+    void nextJobReadsOptionalTargetClusterWithoutBreakingOldEnvelope() {
+        server.createContext("/base/api/worker/jobs/next", exchange -> respond(exchange, 200, """
+                {"id":"job-1","cluster_id":1,"operation":"kudu.compare.run",
+                 "payload":{"cluster":{"id":"1","name":"left","type":"kudu",
+                   "config":{"masters":"left:7051"}},"request":{}},
+                 "target_cluster":{"id":"2","name":"right","type":"kudu",
+                   "config":{"masters":"right:7051"}},
+                 "dispatch_token":"dispatch-1","expires_at":"2026-01-01T01:00:00Z"}
+                """));
+
+        WorkerJob job = client.nextJob("worker-token").orElseThrow();
+
+        assertEquals("2", job.targetCluster().id());
+        assertEquals("right:7051", job.targetCluster().config().masters());
+    }
+
+    @Test
+    void progressUsesPatchAndReadsCancellationResponse() {
+        AtomicReference<JsonNode> body = new AtomicReference<>();
+        AtomicReference<String> path = new AtomicReference<>();
+        server.createContext("/base/api/worker/jobs/", exchange -> {
+            path.set(exchange.getRequestURI().getRawPath());
+            assertEquals("PATCH", exchange.getRequestMethod());
+            assertEquals("worker-token", exchange.getRequestHeaders().getFirst("X-Worker-Token"));
+            body.set(readJson(exchange));
+            respond(exchange, 200, "{\"cancel_requested\":true,\"ignored\":true}");
+        });
+        JobProgress progress = new JobProgress("job x", "dispatch-1");
+        progress.addProcessed(12);
+        progress.addDeleted(10);
+        progress.addFailed(2);
+        progress.totalEstimate(20);
+        progress.message("deleting");
+
+        assertTrue(client.reportProgress("worker-token", "job x", progress.snapshot()));
+
+        assertEquals("/base/api/worker/jobs/job%20x/progress", path.get());
+        assertEquals(6, body.get().size());
+        assertEquals("dispatch-1", body.get().get("dispatch_token").asText());
+        assertEquals(12, body.get().get("processed").asLong());
+        assertEquals(10, body.get().get("deleted").asLong());
+        assertEquals(2, body.get().get("failed").asLong());
+        assertEquals(20, body.get().get("total_estimate").asLong());
+        assertEquals("deleting", body.get().get("message").asText());
+        assertFalse(body.get().has("job_id"));
     }
 
     @Test

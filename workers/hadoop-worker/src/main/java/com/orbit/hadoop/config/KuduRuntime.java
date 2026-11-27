@@ -7,9 +7,12 @@ import com.orbit.hadoop.model.ClusterConfig;
 import com.orbit.hadoop.service.ClusterStatusService;
 import com.orbit.hadoop.service.DdlService;
 import com.orbit.hadoop.service.MasterWebUiClient;
+import com.orbit.hadoop.service.MaintenanceService;
 import com.orbit.hadoop.service.RowService;
 import com.orbit.hadoop.service.TableCatalogService;
+import com.orbit.hadoop.service.TableCompareService;
 import com.orbit.hadoop.service.TableSchemaService;
+import com.orbit.hadoop.service.TestActionService;
 
 /**
  * 一次作业的集群运行时；所有连接与缓存都随作业结束释放。
@@ -24,6 +27,10 @@ public class KuduRuntime implements AutoCloseable {
     private final RowService rows;
     private final DdlService ddl;
     private final ClusterStatusService status;
+    private final KuduSessionTemplate sessionTemplate;
+    private final MaintenanceService maintenance;
+    private final TestActionService testActions;
+    private final TableCompareService compare;
 
     public KuduRuntime(ClusterConfig config, KuduProperties props, ObjectMapper mapper) {
         this.config = config;
@@ -35,10 +42,13 @@ public class KuduRuntime implements AutoCloseable {
         MasterWebUiClient webUi = new MasterWebUiClient(config, connection, props, mapper);
         this.catalog = new TableCatalogService(connection, webUi);
         this.schema = new TableSchemaService(connection, catalog);
-        KuduSessionTemplate session = new KuduSessionTemplate(connection, props);
-        this.rows = new RowService(connection, session, props);
+        this.sessionTemplate = new KuduSessionTemplate(connection, props);
+        this.rows = new RowService(connection, sessionTemplate, props);
         this.ddl = new DdlService(connection);
         this.status = new ClusterStatusService(connection, webUi, config);
+        this.maintenance = new MaintenanceService(connection, props);
+        this.testActions = new TestActionService(connection, ddl, sessionTemplate, props);
+        this.compare = new TableCompareService(props);
     }
 
     public KuduConnectionManager connection() {
@@ -69,6 +79,22 @@ public class KuduRuntime implements AutoCloseable {
 
     public ClusterStatusService status() {
         return status;
+    }
+
+    public KuduSessionTemplate session() {
+        return sessionTemplate;
+    }
+
+    public MaintenanceService maintenance() {
+        return maintenance;
+    }
+
+    public TestActionService testActions() {
+        return testActions;
+    }
+
+    public TableCompareService compare() {
+        return compare;
     }
 
     @Override

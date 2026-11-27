@@ -268,6 +268,17 @@ export interface WorkerProvisionResult {
   worker: Worker;
 }
 
+export interface KuduJobProgress {
+  processed?: number;
+  deleted?: number;
+  failed?: number;
+  totalEstimate?: number | null;
+  total_estimate?: number | null;
+  elapsedMs?: number;
+  ratePerSec?: number | null;
+  message?: string;
+}
+
 export interface Job {
   id: string;
   worker_id: number;
@@ -279,12 +290,28 @@ export interface Job {
   error?: string;
   created_at: string;
   updated_at: string;
+  state?: string;
+  type?: string;
+  table?: string;
+  cluster?: string | number;
+  cancelable?: boolean;
+  startedAt?: string;
+  finishedAt?: string;
+  progress?: KuduJobProgress;
+  processed?: number;
+  deleted?: number;
+  failed?: number;
+  totalEstimate?: number | null;
+  elapsedMs?: number;
+  ratePerSec?: number | null;
+  message?: string;
 }
 
 export interface JobInput {
   cluster_id: number;
   operation: string;
   payload: unknown;
+  idempotency_key?: string;
 }
 
 export interface KuduProbeResult {
@@ -354,6 +381,7 @@ export interface KuduTableSummary {
   shortName?: string;
   db?: string;
   impalaManaged?: boolean;
+  systemTable?: boolean;
   columnCount?: number;
   liveRowCount?: number;
   onDiskSize?: number;
@@ -455,3 +483,184 @@ export interface KuduClusterStatus {
 }
 
 export type KuduRow = Record<string, unknown>;
+
+export interface KuduDropPreview {
+  count: number;
+  tables: string[];
+  systemSkipped?: number;
+  prefix?: string;
+  suffix?: string;
+}
+
+export type KuduCompareMode = 'table' | 'database' | 'prefix';
+
+export interface KuduCompareRequest {
+  mode: KuduCompareMode;
+  left_table?: string;
+  right_table?: string;
+  left_db?: string;
+  right_db?: string;
+  prefix?: string;
+  compare_data: boolean;
+  max_rows: number;
+  sample_limit: number;
+  target_cluster_id: number;
+}
+
+export interface KuduCompareSide {
+  clusterId?: string | number;
+  clusterName?: string;
+  table: string;
+  exists: boolean;
+  columns: number;
+  rows?: number | null;
+}
+
+export interface KuduCompareColumnDiff {
+  kind: string;
+  name: string;
+  left?: string | null;
+  right?: string | null;
+}
+
+export interface KuduCompareSample {
+  key: string;
+  leftRow?: string | null;
+  rightRow?: string | null;
+}
+
+export interface KuduCompareDataResult {
+  matched: number;
+  missing: number;
+  extra: number;
+  mismatch: number;
+  missingSamples?: KuduCompareSample[];
+  extraSamples?: KuduCompareSample[];
+  mismatchSamples?: KuduCompareSample[];
+}
+
+export interface KuduCompareTableResult {
+  consistent: boolean;
+  message?: string;
+  left: KuduCompareSide;
+  right: KuduCompareSide;
+  schemaEqual: boolean;
+  columnDiffs?: KuduCompareColumnDiff[];
+  primaryKeyEqual: boolean;
+  leftPrimaryKey?: string[];
+  rightPrimaryKey?: string[];
+  data?: KuduCompareDataResult | null;
+  elapsedMs?: number;
+}
+
+export interface KuduCompareBatchItem {
+  leftTable?: string;
+  rightTable?: string;
+  state: string;
+  message?: string;
+  schemaEqual?: boolean;
+  leftRows?: number | null;
+  rightRows?: number | null;
+  missing?: number | null;
+  extra?: number | null;
+  mismatch?: number | null;
+  elapsedMs?: number;
+}
+
+export interface KuduCompareBatchResult {
+  mode: KuduCompareMode;
+  leftCluster?: string | number;
+  leftClusterName?: string;
+  rightCluster?: string | number;
+  rightClusterName?: string;
+  leftDb?: string;
+  rightDb?: string;
+  prefix?: string;
+  allConsistent: boolean;
+  message?: string;
+  totalTables: number;
+  consistentTables: number;
+  inconsistentTables: number;
+  failedTables: number;
+  items: KuduCompareBatchItem[];
+  elapsedMs?: number;
+}
+
+export type KuduCompareResult = KuduCompareTableResult | KuduCompareBatchResult;
+
+export interface KuduTestActions {
+  deleteRows: boolean;
+  deleteCount: number;
+  addRows: boolean;
+  addCount: number;
+  addColumn: boolean;
+  columnType: string;
+  columnMode: 'REPLACE' | 'ONCE';
+}
+
+export interface KuduTestRunRequest {
+  tables: string[];
+  actions: KuduTestActions;
+}
+
+export interface KuduTestScheduleActions {
+  delete_rows: boolean;
+  delete_count: number;
+  add_rows: boolean;
+  add_count: number;
+  add_column: boolean;
+  column_type: string;
+  column_mode: 'REPLACE' | 'ONCE';
+}
+
+export interface KuduTestScheduleInput {
+  cluster_id: number;
+  name?: string | null;
+  enabled?: boolean;
+  interval_seconds: number;
+  max_runs?: number | null;
+  clear_max_runs?: boolean;
+  end_at_ms?: number | null;
+  clear_end_at_ms?: boolean;
+  tables: string[];
+  actions: KuduTestScheduleActions;
+}
+
+export interface KuduTestSchedule {
+  id: string;
+  name: string;
+  cluster_id: number;
+  enabled: boolean;
+  interval_seconds: number;
+  max_runs?: number | null;
+  end_at_ms?: number | null;
+  tables: string[];
+  actions: KuduTestScheduleActions;
+  run_count: number;
+  next_run_at_ms?: number | null;
+  last_run_at_ms?: number | null;
+  last_state?: string;
+  last_message?: string;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface KuduTestTableResult {
+  table: string;
+  deleted?: number;
+  added?: number;
+  column?: string;
+  failed?: number;
+  message?: string;
+}
+
+export interface KuduTestRunRecord {
+  id: string;
+  schedule_id: string;
+  trigger: string;
+  started_at_ms: number;
+  finished_at_ms?: number | null;
+  state: string;
+  message?: string;
+  tables?: KuduTestTableResult[];
+}

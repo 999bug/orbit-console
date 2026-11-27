@@ -12,6 +12,35 @@ export const DEFAULT_STEPS: TaskStep[] = [
 
 export const DEFAULT_STEPS_JSON = JSON.stringify(DEFAULT_STEPS, null, 2);
 
+export type SimpleTaskAction = 'create_dir' | 'create_file' | 'append_file';
+
+export const SIMPLE_TASK_ACTIONS: Array<{ value: SimpleTaskAction; label: string }> = [
+  { value: 'create_dir', label: '新建文件夹' },
+  { value: 'create_file', label: '新建或覆盖文件' },
+  { value: 'append_file', label: '向文件追加内容' },
+];
+
+export function buildSimpleTaskStep(action: SimpleTaskAction, path: string, content = ''): TaskStep {
+  const value = path.trim();
+  if (!value) throw new Error('请输入文件或目录路径。');
+  if (/^[\\/]/.test(value) || /^[A-Za-z]:/.test(value)) {
+    throw new Error('请填写相对于文件根目录的路径，不要使用绝对路径。');
+  }
+  if (/[\u0000-\u001f]/.test(value)) throw new Error('路径中不能包含控制字符。');
+  const segments = value.split(/[\\/]/);
+  if (segments.includes('..')) throw new Error('路径中不能包含 ..。');
+  const normalized = segments.filter((segment) => segment && segment !== '.').join('/');
+  if (!normalized) throw new Error('请输入有效的文件或目录路径。');
+  return action === 'create_dir'
+    ? { type: action, path: normalized }
+    : { type: action, path: normalized, content };
+}
+
+export function simpleTaskName(action: SimpleTaskAction, path: string): string {
+  const label = SIMPLE_TASK_ACTIONS.find((item) => item.value === action)?.label ?? '文件任务';
+  return `${label}：${path.trim()}`.slice(0, 100);
+}
+
 export const STEP_FIELDS: Array<{ field: keyof TaskStep; description: string }> = [
   { field: 'type', description: '步骤类型：create_file、append_file、overwrite_file、create_dir、rename_file、delete_files。' },
   { field: 'path', description: '相对任务根目录的路径；支持 {{timestamp}}、{{random}}、{{hostname}} 模板。' },

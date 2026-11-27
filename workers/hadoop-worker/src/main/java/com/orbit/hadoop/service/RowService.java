@@ -1,6 +1,7 @@
 package com.orbit.hadoop.service;
 
 import com.orbit.hadoop.config.KuduProperties;
+import com.orbit.hadoop.job.JobProgress;
 import com.orbit.hadoop.kudu.KuduConnectionManager;
 import com.orbit.hadoop.kudu.KuduErrors;
 import com.orbit.hadoop.kudu.KuduSessionTemplate;
@@ -49,7 +50,14 @@ public class RowService {
     }
 
     public QueryResponse query(String tableName, QueryRequest request) {
+        return query(tableName, request, null);
+    }
+
+    public QueryResponse query(String tableName, QueryRequest request, JobProgress progress) {
         requireTable(tableName);
+        if (progress != null) {
+            progress.checkCanceled();
+        }
         long started = System.currentTimeMillis();
         KuduTable table = connection.table(tableName);
         Schema schema = table.getSchema();
@@ -101,8 +109,15 @@ public class RowService {
 
             outer:
             while (scanner.hasMoreRows()) {
+                if (progress != null) {
+                    progress.checkCanceled();
+                }
                 for (RowResult row : scanner.nextRows()) {
+                    if (progress != null) {
+                        progress.checkCanceled();
+                    }
                     scanned++;
+                    progressRow(progress);
                     Map<String, Object> values = toMap(row, schema, projection);
                     if (!PredicateBuilder.matches(plan.clientFilters(), schema, values)) {
                         continue;
@@ -148,6 +163,10 @@ public class RowService {
     }
 
     public MutationResult mutate(String tableName, MutationRequest request) {
+        return mutate(tableName, request, null);
+    }
+
+    public MutationResult mutate(String tableName, MutationRequest request, JobProgress progress) {
         requireTable(tableName);
         if (TableNameUtil.isSystemTable(tableName)) {
             throw WorkerException.badRequest("system tables are read-only");
@@ -156,7 +175,19 @@ public class RowService {
             throw WorkerException.badRequest("mutation request must not be null");
         }
         boolean stopOnError = Boolean.TRUE.equals(request.stopOnError());
-        return sessionTemplate.apply(tableName, request.op(), request.rows(), stopOnError);
+        MutationResult result = sessionTemplate.apply(tableName, request.op(), request.rows(), stopOnError, progress);
+        if (progress != null) {
+            progress.addProcessed(result.requested());
+            progress.addDeleted(result.applied());
+            progress.addFailed(result.failed());
+        }
+        return result;
+    }
+
+    private static void progressRow(JobProgress progress) {
+        if (progress != null) {
+            progress.addProcessed(1);
+        }
     }
 
     private static void requireTable(String tableName) {

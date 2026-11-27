@@ -86,9 +86,71 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 
 - 集群连通性测试与状态查询
 - 表列表、表描述与表查询
-- 创建、删除和重命名表
-- 添加和删除列
-- 行数据变更
+- 创建、删除和重命名表，配置 Hash/Range 分区
+- 添加和删除列，查询分区边界与测试列
+- 行数据变更、条件查询与分页
+- 模拟 TRUNCATE、按逻辑库/前缀/后缀批量删表
+- 可取消的维护任务、进度上报与资源冲突保护
+- 单表、按逻辑库、按恢复前缀的表结构与数据比对
+- 随机删行、测试列添加/替换、生成行写入及定时测试调度
+- 修改副本数入口；当前 Kudu Client 1.17.1 不支持，返回 UNSUPPORTED
+
+## 任务、进度与调度
+
+维护任务和测试动作通过统一的 Worker 作业协议执行。管理员可在任务中心查看进度、失败数和删除数，并对运行中的任务发起取消；Worker 在扫描、批量删除和写入循环中协作式响应取消。
+
+测试调度持久化在控制服务 SQLite 中，采用固定间隔延迟语义：上一轮完成后等待 `interval_seconds` 再执行下一轮，不补跑错过的轮次。调度支持启停、立即执行、最大执行次数、结束时间和最近运行记录。
+
+主要接口：
+
+- `POST /api/jobs/{id}/cancel`：请求取消运行中的任务。
+- `PATCH /api/worker/jobs/{id}/progress`：Worker 上报进度并读取取消标志。
+- `GET/POST /api/kudu/test-schedules`：列出或创建测试调度。
+- `PUT/DELETE /api/kudu/test-schedules/{id}`：更新或删除调度。
+- `POST /api/kudu/test-schedules/{id}/run|toggle`：立即执行或切换启停。
+- `GET /api/kudu/test-schedules/{id}/runs`：读取最近运行记录。
+
+## 验证
+
+```bash
+# 控制面与 Worker 单元测试
+go test ./...
+mvn -q -f workers/hadoop-worker/pom.xml test
+
+# 前端类型检查
+cd web && npx tsc --noEmit
+```
+
+Worker 通过 Kudu Master RPC 访问集群。控制面与 Worker 可以跨地域部署，但应让 Worker 尽量靠近 Kudu；北京控制机到上海 Master RPC 的网络抖动或重置会直接影响作业执行。
+
+真实 Kudu 冒烟脚本仅创建、修改和删除名称带唯一 `orbit_smoke_` 前缀的临时表，不操作现有业务表：
+
+```bash
+ORBIT_ADMIN_PASSWORD='<隔离测试实例密码>' \
+ORBIT_KUDU_MASTERS='<master1:7051,master2:7051>' \
+ORBIT_UI_BASE_URL='http://127.0.0.1:5173' \
+python tests/kudu-migration-smoke.py
+```
+
+如果测试机无法直连 Master RPC，但能访问参考控制台，可启用仅供测试的参考站 Worker。它仍通过 Orbit 的注册、拉取、进度、取消和结果协议执行，再由参考站同机 API 操作 Kudu；不用于生产：
+
+```bash
+ORBIT_REFERENCE_WORKER=1 \
+ORBIT_ADMIN_PASSWORD='<隔离测试实例密码>' \
+ORBIT_KUDU_MASTERS='<master1:7051,master2:7051>' \
+ORBIT_UI_BASE_URL='http://127.0.0.1:5173' \
+KUDU_REFERENCE_URL='http://172.20.78.176:8088' \
+python tests/kudu-migration-smoke.py
+```
+
+与参考控制台进行只读目录、结构、分区和查询比对：
+
+```bash
+ORBIT_ADMIN_PASSWORD='<隔离测试实例密码>' \
+ORBIT_CLUSTER_ID='<cluster-id>' \
+ORBIT_WORKER_ID='<online-worker-id>' \
+python tests/kudu-reference-parity.py
+```
 
 ## 服务排查
 

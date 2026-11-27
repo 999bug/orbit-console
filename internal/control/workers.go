@@ -247,7 +247,12 @@ func (s *Server) handleWorkerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	_, _ = s.db.Exec(`UPDATE workers SET last_seen_at = ?, status = 'online', version = ?, os = ?, arch = ?, hostname = ?, updated_at = ? WHERE id = ?`, now, request.Version, request.OS, request.Arch, request.Hostname, now, worker.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "server_time": now})
+	leaseExpiresAt := now.Add(workerJobLease)
+	_, _ = s.db.Exec(`UPDATE worker_jobs SET lease_expires_at = ?, updated_at = ? WHERE worker_id = ? AND status IN ('dispatched', 'running')`, leaseExpiresAt, now, worker.ID)
+	_, _ = s.db.Exec(`UPDATE kudu_resource_locks SET lease_expires_at = ? WHERE job_id IN (
+		SELECT id FROM worker_jobs WHERE worker_id = ? AND status IN ('dispatched', 'running')
+	)`, leaseExpiresAt, worker.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "server_time": now, "heartbeat_interval_seconds": 2})
 }
 
 func normalizeCapabilities(values []string) ([]string, error) {

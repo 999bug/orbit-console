@@ -12,4 +12,7 @@ internal/control/web/dist/*
 agent-state.json
 pending-results.json
 tests/.tmp-control/
+__pycache__/
+*.pyc
 .env
+.idea/

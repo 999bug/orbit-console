@@ -1,5 +1,6 @@
 import { Alert, App, Button, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Switch } from 'antd';
 import { useState } from 'react';
+import { KUDU_COMPRESSIONS, KUDU_ENCODINGS } from '@/lib/kudu';
 import type { KuduColumnDef } from '@/types';
 
 const COLUMN_TYPES = [
@@ -14,6 +15,9 @@ interface ColumnFormValue {
   precision?: number;
   scale?: number;
   length?: number;
+  encoding?: string;
+  compression?: string;
+  blockSizeBytes?: number;
   defaultValue?: string;
   comment?: string;
 }
@@ -50,6 +54,9 @@ function AddColumnForm({ onClose, onSubmit }: Omit<AddColumnModalProps, 'open'>)
         precision: values.type === 'DECIMAL' ? values.precision : null,
         scale: values.type === 'DECIMAL' ? values.scale : null,
         length: values.type === 'VARCHAR' ? values.length : null,
+        encoding: values.encoding || null,
+        compression: values.compression || null,
+        blockSizeBytes: values.blockSizeBytes ?? null,
         defaultValue: values.defaultValue?.trim() || null,
         comment: values.comment?.trim() || null,
       });
@@ -69,7 +76,7 @@ function AddColumnForm({ onClose, onSubmit }: Omit<AddColumnModalProps, 'open'>)
         id="kudu-add-column-form"
         form={form}
         layout="vertical"
-        initialValues={{ name: '', type: 'STRING', nullable: true, precision: 12, scale: 2, length: 64 }}
+        initialValues={{ name: '', type: 'STRING', nullable: true, precision: 12, scale: 2, length: 64, encoding: null, compression: null, blockSizeBytes: null }}
         onFinish={submit}
         requiredMark="optional"
       >
@@ -114,6 +121,23 @@ function AddColumnForm({ onClose, onSubmit }: Omit<AddColumnModalProps, 'open'>)
             return null;
           }}
         </Form.Item>
+        <Row gutter={16}>
+          <Col xs={24} md={8}>
+            <Form.Item name="encoding" label="Encoding">
+              <Select allowClear placeholder="默认" options={KUDU_ENCODINGS.map((value) => ({ value }))} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={8}>
+            <Form.Item name="compression" label="Compression">
+              <Select allowClear placeholder="默认" options={KUDU_COMPRESSIONS.map((value) => ({ value }))} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={8}>
+            <Form.Item name="blockSizeBytes" label="Block Size（字节）">
+              <InputNumber min={1} precision={0} style={{ width: '100%' }} placeholder="可选" />
+            </Form.Item>
+          </Col>
+        </Row>
         <Form.Item name="nullable" label="允许 NULL" valuePropName="checked" extra="非空列必须提供默认值。">
           <Switch />
         </Form.Item>

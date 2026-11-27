@@ -5,12 +5,15 @@ import {
   ClusterOutlined,
   DashboardOutlined,
   DatabaseOutlined,
+  DiffOutlined,
   CodeOutlined,
+  ExperimentOutlined,
   HistoryOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   ScheduleOutlined,
+  UnorderedListOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { App, Avatar, Dropdown, Layout, Menu, Space, Typography } from 'antd';
@@ -26,10 +29,20 @@ const navigation = [
   { key: '/hosts', icon: <CloudServerOutlined />, label: '主机管理' },
   { key: '/clusters', icon: <ClusterOutlined />, label: 'Kudu 集群' },
   { key: '/workers', icon: <CodeOutlined />, label: 'Kudu Worker' },
+  { key: '/kudu/compare', icon: <DiffOutlined />, label: '表比对' },
+  { key: '/kudu/jobs', icon: <UnorderedListOutlined />, label: '任务中心' },
+  { key: '/kudu/test-ops', icon: <ExperimentOutlined />, label: '测试调度' },
   { key: '/kudu', icon: <DatabaseOutlined />, label: 'Kudu 工作台' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '变更任务' },
   { key: '/runs', icon: <HistoryOutlined />, label: '执行记录' },
   { key: '/audit', icon: <AuditOutlined />, label: '审计日志' },
+];
+
+const navigationSections = [
+  { label: '工作空间', keys: ['/dashboard', '/hosts'] },
+  { label: 'Kudu 操作', keys: ['/kudu', '/kudu/compare', '/kudu/jobs', '/kudu/test-ops'] },
+  { label: 'Kudu 管理', keys: ['/clusters', '/workers'] },
+  { label: '变更与审计', keys: ['/tasks', '/runs', '/audit'] },
 ];
 
 const titles: Record<string, string> = {
@@ -37,6 +50,9 @@ const titles: Record<string, string> = {
   '/hosts': '主机管理',
   '/clusters': 'Kudu 集群',
   '/workers': 'Kudu Worker',
+  '/kudu/compare': '表比对',
+  '/kudu/jobs': '任务中心',
+  '/kudu/test-ops': '测试调度',
   '/kudu': 'Kudu 工作台',
   '/tasks': '变更任务',
   '/runs': '执行记录',
@@ -50,7 +66,17 @@ export function MainLayout() {
   const [collapsed, setCollapsed] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const rootPath = `/${location.pathname.split('/').filter(Boolean)[0] ?? 'dashboard'}`;
-  const title = rootPath === '/hosts' && location.pathname.includes('/hosts/') ? '主机详情' : titles[rootPath] ?? '控制台';
+  const activeNavigationKey = navigation.find((item) => (
+    location.pathname === item.key || (item.key === '/hosts' && location.pathname.startsWith('/hosts/'))
+  ))?.key ?? rootPath;
+  const title = rootPath === '/hosts' && location.pathname.includes('/hosts/')
+    ? '主机详情'
+    : titles[location.pathname] ?? titles[rootPath] ?? '控制台';
+  const kicker = rootPath === '/kudu'
+    ? `Kudu 操作 / ${title}`
+    : rootPath === '/clusters' || rootPath === '/workers'
+      ? `Kudu 管理 / ${title}`
+      : `控制台 / ${rootPath === '/hosts' ? '主机' : title}`;
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -87,15 +113,21 @@ export function MainLayout() {
             </span>
           )}
         </NavLink>
-        <div className="sider-section-label">{collapsed ? '·' : '工作空间'}</div>
         <Menu
           theme="dark"
           mode="inline"
-          selectedKeys={[rootPath]}
-          items={navigation.map((item) => ({
-            key: item.key,
-            icon: item.icon,
-            label: <NavLink to={item.key}>{item.label}</NavLink>,
+          selectedKeys={[activeNavigationKey]}
+          items={navigationSections.map((section) => ({
+            type: 'group' as const,
+            label: section.label,
+            children: section.keys.map((key) => {
+              const item = navigation.find((entry) => entry.key === key)!;
+              return {
+                key: item.key,
+                icon: item.icon,
+                label: <NavLink to={item.key}>{item.label}</NavLink>,
+              };
+            }),
           }))}
           className="app-menu"
         />
@@ -116,7 +148,7 @@ export function MainLayout() {
               {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
             </button>
             <div>
-              <Typography.Text className="topbar-kicker">控制台 / {rootPath === '/hosts' ? '主机' : title}</Typography.Text>
+              <Typography.Text className="topbar-kicker">{kicker}</Typography.Text>
               <Typography.Title level={4} className="topbar-title">{title}</Typography.Title>
             </div>
           </Space>

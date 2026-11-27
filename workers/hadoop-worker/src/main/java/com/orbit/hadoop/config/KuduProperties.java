@@ -17,6 +17,7 @@ public class KuduProperties {
     private WebUi webUi = new WebUi();
     private Query query = new Query();
     private Write write = new Write();
+    private Truncate truncate = new Truncate();
 
     public int getOperationTimeoutMs() {
         return operationTimeoutMs;
@@ -64,6 +65,14 @@ public class KuduProperties {
 
     public void setWrite(Write write) {
         this.write = write;
+    }
+
+    public Truncate getTruncate() {
+        return truncate;
+    }
+
+    public void setTruncate(Truncate truncate) {
+        this.truncate = truncate;
     }
 
     public static class WebUi {
@@ -180,6 +189,27 @@ public class KuduProperties {
 
         public void setBatchSize(int batchSize) {
             this.batchSize = batchSize;
+        }
+    }
+
+    public static class Truncate {
+        private int batchSize = 1000;
+        private int maxRows = 2_000_000;
+
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
+
+        public int getMaxRows() {
+            return maxRows;
+        }
+
+        public void setMaxRows(int maxRows) {
+            this.maxRows = maxRows;
         }
     }
 }

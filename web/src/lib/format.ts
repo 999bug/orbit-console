@@ -42,6 +42,7 @@ export function statusLabel(status: string): string {
     offline: '离线',
     pending: '等待中',
     queued: '排队中',
+    dispatched: '执行中',
     running: '运行中',
     success: '成功',
     succeeded: '成功',
@@ -51,14 +52,21 @@ export function statusLabel(status: string): string {
     timeout: '已超时',
     cancelled: '已取消',
     canceled: '已取消',
+    skipped: '已跳过',
+    consistent: '一致',
+    schema_diff: '结构不一致',
+    data_diff: '数据不一致',
+    missing_in_right: '目标缺表',
+    missing_in_left: '源缺表',
   };
-  return labels[status] ?? status;
+  return labels[status.toLowerCase()] ?? status;
 }
 
 export function statusColor(status: string): string {
-  if (['online', 'success', 'succeeded', 'completed'].includes(status)) return 'success';
-  if (['failed', 'error', 'timeout'].includes(status)) return 'error';
-  if (['running', 'queued', 'pending'].includes(status)) return 'processing';
+  const value = status.toLowerCase();
+  if (['online', 'success', 'succeeded', 'completed', 'consistent'].includes(value)) return 'success';
+  if (['failed', 'error', 'timeout', 'schema_diff', 'data_diff', 'missing_in_right', 'missing_in_left'].includes(value)) return 'error';
+  if (['running', 'queued', 'pending', 'dispatched', 'skipped'].includes(value)) return 'processing';
   return 'default';
 }
 
@@ -132,29 +140,82 @@ export function formatCount(value?: number | null): string {
   return value === null || value === undefined ? '—' : value.toLocaleString('zh-CN');
 }
 
+export function formatEpochMs(value?: number | string | null): string {
+  if (value === null || value === undefined || value === '') return '—';
+  const date = new Date(typeof value === 'number' ? value : Number(value));
+  return Number.isNaN(date.getTime()) ? '—' : formatDateTime(date.toISOString());
+}
+
+export function formatElapsedMs(value?: number | null): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  if (value < 1000) return `${Math.max(0, Math.round(value))} ms`;
+  if (value < 60_000) return `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)} 秒`;
+  return formatDuration(new Date(0).toISOString(), new Date(value).toISOString());
+}
+
 function dateInputParts(value: Date): string {
   const pad = (part: number) => String(part).padStart(2, '0');
   return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}T${pad(value.getHours())}:${pad(value.getMinutes())}:${pad(value.getSeconds())}`;
 }
 
-export function microsToLocalInput(value: unknown): string {
-  if (value === null || value === undefined || value === '') return '';
-  const date = new Date(Number(value) / 1000);
-  return Number.isNaN(date.getTime()) ? '' : dateInputParts(date);
+function parseMicros(value: unknown): bigint | undefined {
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && Number.isInteger(value) ? BigInt(value) : undefined;
+  }
+  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) return BigInt(value.trim());
+  return undefined;
 }
 
-export function localInputToMicros(value: string): number | null {
-  if (!value) return null;
-  const milliseconds = new Date(value).getTime();
-  return Number.isNaN(milliseconds) ? null : milliseconds * 1000;
+function splitMicros(value: unknown): { milliseconds: number; fraction: bigint } | undefined {
+  const micros = parseMicros(value);
+  if (micros === undefined) return undefined;
+  let seconds = micros / 1_000_000n;
+  let fraction = micros % 1_000_000n;
+  if (fraction < 0n) {
+    seconds -= 1n;
+    fraction += 1_000_000n;
+  }
+  return { milliseconds: Number(seconds * 1000n), fraction };
+}
+
+export function formatMicros(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—';
+  const parts = splitMicros(value);
+  if (!parts) return String(value);
+  const date = new Date(parts.milliseconds);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return `${dateInputParts(date).replace('T', ' ')}.${parts.fraction.toString().padStart(6, '0')}`;
+}
+
+export function microsToLocalInput(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '';
+  const parts = splitMicros(value);
+  if (!parts) return '';
+  const date = new Date(parts.milliseconds);
+  return Number.isNaN(date.getTime())
+    ? ''
+    : `${dateInputParts(date)}.${parts.fraction.toString().padStart(6, '0')}`;
+}
+
+/** Returns a canonical integer string so values above Number.MAX_SAFE_INTEGER stay exact. */
+export function localInputToMicros(value: string): string | null {
+  const text = value.trim();
+  if (!text) return null;
+  if (/^-?\d+$/.test(text)) return BigInt(text).toString();
+  const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?$/.exec(text);
+  if (!match) return null;
+  const milliseconds = new Date(`${match[1]}T${match[2]}:${match[3]}:${match[4]}`).getTime();
+  if (Number.isNaN(milliseconds)) return null;
+  const fraction = BigInt((match[5] ?? '').padEnd(6, '0'));
+  return (BigInt(milliseconds) * 1000n + fraction).toString();
 }
 
 export function kuduCellDisplay(value: unknown, type?: string): { text: string; title: string; numeric: boolean } {
   if (value === null || value === undefined) return { text: 'NULL', title: 'NULL', numeric: false };
   if (type === 'UNIXTIME_MICROS') {
-    const date = new Date(Number(value) / 1000);
-    const text = Number.isNaN(date.getTime()) ? String(value) : formatDateTime(date.toISOString());
-    return { text, title: String(value), numeric: true };
+    const text = formatMicros(value);
+    return { text, title: `${text} · ${String(value)}`, numeric: true };
   }
   if (typeof value === 'object') {
     const text = JSON.stringify(value);

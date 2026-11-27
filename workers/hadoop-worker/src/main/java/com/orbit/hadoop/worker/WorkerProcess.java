@@ -1,6 +1,7 @@
 package com.orbit.hadoop.worker;
 
 import com.orbit.hadoop.config.WorkerProperties;
+import com.orbit.hadoop.job.JobProgress;
 import com.orbit.hadoop.job.KuduJobHandler;
 import com.orbit.hadoop.model.EnrollmentResponse;
 import com.orbit.hadoop.model.JobResult;
@@ -22,6 +23,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 // 顺序执行作业；网络失败采用有上限的退避，停止时唤醒等待而不强制终止线程。
@@ -30,6 +36,7 @@ public class WorkerProcess {
 
     private static final Logger log = LoggerFactory.getLogger(WorkerProcess.class);
     private static final Duration HEARTBEAT_INTERVAL = Duration.ofSeconds(15);
+    private static final Duration PROGRESS_INTERVAL = Duration.ofSeconds(2);
     private static final Duration MAX_BACKOFF = Duration.ofSeconds(30);
     private static final Duration MIN_POLL_INTERVAL = Duration.ofMillis(50);
 
@@ -39,6 +46,7 @@ public class WorkerProcess {
     private final WorkerCredentialStore credentialStore;
     private final Clock clock;
     private final Waiter waiter;
+    private final ScheduledExecutorService progressScheduler;
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final CountDownLatch stopLatch = new CountDownLatch(1);
 
@@ -51,6 +59,7 @@ public class WorkerProcess {
         this.credentialStore = credentialStore;
         this.clock = Clock.systemUTC();
         this.waiter = this::awaitStop;
+        this.progressScheduler = newProgressScheduler();
     }
 
     private boolean awaitStop(Duration duration) throws InterruptedException {
@@ -65,6 +74,27 @@ public class WorkerProcess {
         this.credentialStore = credentialStore;
         this.clock = clock;
         this.waiter = waiter;
+        this.progressScheduler = newProgressScheduler();
+    }
+
+    WorkerProcess(WorkerProperties properties, ControlPlaneClient client, KuduJobHandler handler,
+                  WorkerCredentialStore credentialStore, Clock clock, Waiter waiter,
+                  ScheduledExecutorService progressScheduler) {
+        this.properties = properties;
+        this.client = client;
+        this.handler = handler;
+        this.credentialStore = credentialStore;
+        this.clock = clock;
+        this.waiter = waiter;
+        this.progressScheduler = progressScheduler;
+    }
+
+    private static ScheduledExecutorService newProgressScheduler() {
+        return Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "orbit-worker-progress");
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     public void run() {
@@ -90,7 +120,7 @@ public class WorkerProcess {
                     continue;
                 }
                 log.info("executing job {} operation {}", job.id(), job.operation());
-                JobResult result = executeSafely(job);
+                JobResult result = executeWithProgress(workerToken, job);
                 submitWithRetry(workerToken, job.id(), result);
             } catch (ControlPlaneException e) {
                 if (!e.isRetryable()) {
@@ -106,10 +136,52 @@ public class WorkerProcess {
         log.info("worker stopped");
     }
 
-    private JobResult executeSafely(WorkerJob job) {
+    private JobResult executeWithProgress(String workerToken, WorkerJob job) {
+        if (job.id() == null || job.id().isBlank() || job.dispatchToken() == null
+                || job.dispatchToken().isBlank()) {
+            return executeSafely(job, null);
+        }
+        JobProgress progress = new JobProgress(job.id(), job.dispatchToken());
+        ScheduledFuture<?> heartbeat = null;
         try {
-            JobResult result = handler.handle(job);
-            if (result == null || !"success".equals(result.status()) && !"failed".equals(result.status())) {
+            heartbeat = progressScheduler.scheduleAtFixedRate(
+                    () -> reportProgress(workerToken, progress), PROGRESS_INTERVAL.toMillis(),
+                    PROGRESS_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException e) {
+            log.debug("progress heartbeat scheduler is stopped: {}", e.getMessage());
+        }
+        try {
+            JobResult result = executeSafely(job, progress);
+            if (progress.cancelRequested() && !"canceled".equals(result.status())) {
+                return JobResult.canceled(new WorkerError("JOB_CANCELED", "job was canceled", false),
+                        job.dispatchToken());
+            }
+            return result;
+        } finally {
+            if (heartbeat != null) {
+                heartbeat.cancel(false);
+            }
+        }
+    }
+
+    private void reportProgress(String workerToken, JobProgress progress) {
+        JobProgress.Snapshot snapshot = progress.snapshot();
+        try {
+            if (client.reportProgress(workerToken, snapshot.jobId(), snapshot)) {
+                progress.requestCancel();
+            }
+        } catch (ControlPlaneException e) {
+            log.warn("could not report progress for job {}: {}", snapshot.jobId(), e.getMessage());
+        } catch (RuntimeException e) {
+            log.warn("unexpected progress reporting failure for job {}: {}",
+                    snapshot.jobId(), e.getMessage());
+        }
+    }
+
+    private JobResult executeSafely(WorkerJob job, JobProgress progress) {
+        try {
+            JobResult result = progress == null ? handler.handle(job) : handler.handle(job, progress);
+            if (result == null || !List.of("success", "failed", "canceled").contains(result.status())) {
                 throw new IllegalStateException("job handler returned an invalid result");
             }
             if (result.dispatchToken() == null || !result.dispatchToken().equals(job.dispatchToken())) {
@@ -117,6 +189,10 @@ public class WorkerProcess {
             }
             return result;
         } catch (Exception e) {
+            if (progress != null && progress.cancelRequested()) {
+                return JobResult.canceled(new WorkerError("JOB_CANCELED", "job was canceled", false),
+                        job.dispatchToken());
+            }
             log.error("unexpected handler failure for job {}", job.id(), e);
             return JobResult.failure(new WorkerError("INTERNAL", "worker could not execute the job", false),
                     job.dispatchToken());
@@ -263,6 +339,7 @@ public class WorkerProcess {
     public void stop() {
         running.set(false);
         stopLatch.countDown();
+        progressScheduler.shutdownNow();
     }
 
     private record Settings(String server, String enrollmentToken, String name, List<String> capabilities, String version,

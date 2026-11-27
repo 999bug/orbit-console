@@ -15,4 +15,8 @@ public record JobResult(String status, Object result, String error, String dispa
     public static JobResult failure(WorkerError error, String dispatchToken) {
         return new JobResult("failed", error, error.message(), dispatchToken);
     }
+
+    public static JobResult canceled(WorkerError error, String dispatchToken) {
+        return new JobResult("canceled", error, error.message(), dispatchToken);
+    }
 }
