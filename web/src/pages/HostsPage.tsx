@@ -1,5 +1,5 @@
 import { ApartmentOutlined, CloudServerOutlined, DeleteOutlined, EditOutlined, FolderOpenOutlined, KeyOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { App, Button, Card, Input, Space, Table, Tag, Typography } from 'antd';
+import { App, Button, Card, Input, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -58,6 +58,15 @@ export function HostsPage() {
       .catch(() => undefined);
     return () => controller.abort();
   }, []);
+
+  const upgrading = hosts.some((host) => host.upgrade_state === 'upgrading');
+  useEffect(() => {
+    if (!upgrading) return;
+    const timer = window.setInterval(() => {
+      api.hosts().then(setHosts).catch(() => undefined);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [upgrading]);
 
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase();
@@ -130,8 +139,11 @@ export function HostsPage() {
           <span className="mono">{host.agent_version || '—'}</span>
           <Space size={4} wrap>
             {host.agent_enrolled ? <AgentVersionTag agentVersion={host.agent_version} serverVersion={serverVersion} /> : <Tag>未注册</Tag>}
+            {host.upgrade_state === 'upgrading' && <Tag color="processing">后台升级中</Tag>}
+            {host.upgrade_state === 'failed' && <Tooltip title={host.upgrade_error || '升级失败，请重试'}><Tag color="error">升级失败</Tag></Tooltip>}
+            {host.upgrade_state === 'upgraded' && !outdated && <Tag color="success">已升级</Tag>}
             {outdated && canManage && (host.upgrade_ready
-              ? <AgentUpgradeButton host={host} label="升级" onUpgraded={() => { window.setTimeout(load, 6000); }} />
+              ? <AgentUpgradeButton host={host} label="升级" onUpgraded={load} />
               : <Button type="link" size="small" icon={<ThunderboltOutlined />} onClick={() => { setInstallDraft(undefined); setEnrollHost(host); }}>升级</Button>)}
           </Space>
         </div>

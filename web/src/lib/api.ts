@@ -202,7 +202,7 @@ export const api = {
     });
   },
   upgradeHost(id: number) {
-    return request<{ ok: boolean; output?: string }>(`/api/hosts/${id}/upgrade`, { method: 'POST' });
+    return request<{ ok: boolean; host?: Host }>(`/api/hosts/${id}/upgrade`, { method: 'POST' });
   },
   repairPermissions(id: number, input: PermissionRepairInput) {
     return request<unknown>(`/api/hosts/${id}/repair-permissions`, {

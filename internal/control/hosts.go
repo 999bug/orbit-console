@@ -22,6 +22,7 @@ func scanHost(scanner rowScanner) (shared.Host, error) {
 		&host.LastSeenAt, &host.AgentVersion, &host.OS, &host.Arch, &host.Hostname,
 		&agentTokenHash, &host.CreatedAt, &host.UpdatedAt,
 		&provisionCredentialID, &provisionInstallRoot,
+		&host.UpgradeState, &host.UpgradeError,
 	)
 	if err != nil {
 		return host, err
@@ -41,7 +42,7 @@ func scanHost(scanner rowScanner) (shared.Host, error) {
 	return host, nil
 }
 
-const hostColumns = `id, name, description, allowed_roots, status, last_seen_at, agent_version, os, arch, hostname, agent_token_hash, created_at, updated_at, provision_credential_id, provision_install_root`
+const hostColumns = `id, name, description, allowed_roots, status, last_seen_at, agent_version, os, arch, hostname, agent_token_hash, created_at, updated_at, provision_credential_id, provision_install_root, upgrade_state, upgrade_error`
 
 func (s *Server) hostByID(id int64) (shared.Host, error) {
 	return scanHost(s.db.QueryRow(`SELECT `+hostColumns+` FROM hosts WHERE id = ?`, id))

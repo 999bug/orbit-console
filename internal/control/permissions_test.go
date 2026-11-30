@@ -125,7 +125,7 @@ func TestProvisionStoresUpgradeInfoAndUpgradeReusesIt(t *testing.T) {
 	}
 
 	response, body = doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/upgrade", base, host.ID), nil, nil)
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode != http.StatusAccepted {
 		t.Fatalf("upgrade status = %d: %s", response.StatusCode, body)
 	}
 	command := nextSSHCommand(t, sshServer)
@@ -149,6 +149,41 @@ func TestProvisionStoresUpgradeInfoAndUpgradeReusesIt(t *testing.T) {
 	if err := server.db.QueryRow(`SELECT detail FROM audit_logs WHERE action = 'host.upgrade'`).Scan(&auditDetail); err != nil {
 		t.Fatalf("upgrade was not audited: %v", err)
 	}
+	upgraded := waitHostUpgradeState(t, server, host.ID, "upgraded")
+	if upgraded.UpgradeError != "" {
+		t.Fatalf("upgrade error = %q, want empty", upgraded.UpgradeError)
+	}
+}
+
+func TestUpgradeRejectsConcurrentRun(t *testing.T) {
+	server, base, admin := newOptimizationServer(t)
+	host := createPermissionTestHost(t, base, admin)
+	if _, err := server.db.Exec(`UPDATE hosts SET upgrade_state = 'upgrading' WHERE id = ?`, host.ID); err != nil {
+		t.Fatal(err)
+	}
+	response, body := doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/upgrade", base, host.ID), nil, nil)
+	if response.StatusCode != http.StatusConflict {
+		t.Fatalf("concurrent upgrade status = %d: %s", response.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "already running") {
+		t.Fatalf("concurrent upgrade missing error: %s", body)
+	}
+}
+
+func waitHostUpgradeState(t *testing.T, server *Server, hostID int64, state string) shared.Host {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	var host shared.Host
+	var err error
+	for time.Now().Before(deadline) {
+		host, err = server.hostByID(hostID)
+		if err == nil && host.UpgradeState == state {
+			return host
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("host %d upgrade state = %q (err %v), want %q", hostID, host.UpgradeState, err, state)
+	return host
 }
 
 func TestInstallAgentScriptConfiguresACL(t *testing.T) {

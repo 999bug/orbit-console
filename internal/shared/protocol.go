@@ -18,6 +18,8 @@ type Host struct {
 	Hostname        string    `json:"hostname,omitempty"`
 	AgentEnrolled   bool      `json:"agent_enrolled"`
 	UpgradeReady    bool      `json:"upgrade_ready"`
+	UpgradeState    string    `json:"upgrade_state,omitempty"`
+	UpgradeError    string    `json:"upgrade_error,omitempty"`
 	EnrollmentToken string    `json:"enrollment_token,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`

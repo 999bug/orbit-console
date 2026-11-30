@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"orbit-console/internal/shared"
 )
 
 type sshRequest struct {
@@ -165,6 +167,10 @@ func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "host not found")
 		return
 	}
+	if host.UpgradeState == "upgrading" {
+		writeError(w, http.StatusConflict, "an agent upgrade is already running for this host")
+		return
+	}
 	var credentialID int64
 	var port int
 	var address, fingerprint, installRoot string
@@ -192,26 +198,58 @@ func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	client, _, err := dialSSH(request, request.Fingerprint)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	defer client.Close()
 	token, err := s.rotateEnrollmentToken(hostID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create enrollment token")
 		return
 	}
-	server := strings.TrimRight(s.cfg.PublicURL, "/")
-	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --install-root %s`, shellQuote(server), shellQuote(token), shellQuote(installRoot)) + allowedRootArgs(roots)
-	output, runErr := runRemoteAgentScript(r.Context(), client, server+"/install-agent.sh", args, request.SudoPassword, 5*time.Minute)
-	if runErr != nil {
-		writeError(w, http.StatusBadGateway, fmt.Sprintf("agent upgrade failed: %s", strings.TrimSpace(string(output))))
+	s.setHostUpgradeState(hostID, "upgrading", "")
+	host.UpgradeState = "upgrading"
+	host.UpgradeError = ""
+	s.audit(user, r, "host.upgrade", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": address, "install_root": installRoot})
+	go s.upgradeHostAgent(host, request, token, installRoot)
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "host": host})
+}
+
+func (s *Server) upgradeHostAgent(host shared.Host, request sshRequest, token, installRoot string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	redact := func(message string) string {
+		return redactWorkerProvisionOutput(message, token, request.Password, request.PrivateKey,
+			request.PrivateKeyPassphrase, request.SudoPassword, base64.StdEncoding.EncodeToString([]byte(request.SudoPassword)))
+	}
+
+	client, _, err := dialSSH(request, request.Fingerprint)
+	if err == nil {
+		defer client.Close()
+		server := strings.TrimRight(s.cfg.PublicURL, "/")
+		roots, rootsErr := normalizeRoots(host.AllowedRoots)
+		if rootsErr != nil {
+			err = rootsErr
+		} else {
+			args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --install-root %s`, shellQuote(server), shellQuote(token), shellQuote(installRoot)) + allowedRootArgs(roots)
+			output, runErr := runRemoteAgentScript(ctx, client, server+"/install-agent.sh", args, request.SudoPassword, 5*time.Minute)
+			if runErr != nil {
+				err = fmt.Errorf("%s", strings.TrimSpace(redact(string(output))))
+				if err.Error() == "" {
+					err = runErr
+				}
+			}
+		}
+	}
+	if err != nil {
+		log.Printf("background agent upgrade for host %d failed: %v", host.ID, err)
+		s.setHostUpgradeState(host.ID, "failed", truncate(redact(err.Error()), 1000))
 		return
 	}
-	s.audit(user, r, "host.upgrade", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": address, "install_root": installRoot})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": string(output)})
+	s.setHostUpgradeState(host.ID, "upgraded", "")
+}
+
+func (s *Server) setHostUpgradeState(hostID int64, state, message string) {
+	if _, err := s.db.Exec(`UPDATE hosts SET upgrade_state = ?, upgrade_error = ?, updated_at = ? WHERE id = ?`,
+		state, message, time.Now().UTC(), hostID); err != nil {
+		log.Printf("update host %d upgrade state: %v", hostID, err)
+	}
 }
 
 func (s *Server) handleRepairPermissions(w http.ResponseWriter, r *http.Request) {

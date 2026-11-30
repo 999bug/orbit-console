@@ -1,5 +1,5 @@
 import { ApartmentOutlined, CloudServerOutlined, EditOutlined, FileTextOutlined, HistoryOutlined, InfoCircleOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Descriptions, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Space, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { FileManager } from '@/components/FileManager';
@@ -62,6 +62,15 @@ export function HostDetailPage() {
     return () => controller.abort();
   }, []);
 
+  const upgrading = host?.upgrade_state === 'upgrading';
+  useEffect(() => {
+    if (!upgrading) return;
+    const timer = window.setInterval(() => {
+      api.host(hostId).then(setHost).catch(() => undefined);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [upgrading, hostId]);
+
   return (
     <div>
       <div className="page-header">
@@ -116,10 +125,10 @@ export function HostDetailPage() {
                           style={{ marginBottom: 16 }}
                           message="Agent 版本待升级"
                           description={host.upgrade_ready
-                            ? `当前 Agent 版本为 ${host.agent_version || 'dev'}，与控制端版本 ${serverVersion} 不一致。可点击「一键升级」通过保存的 SSH 凭据重装 Agent，升级期间主机会短暂离线。`
+                            ? `当前 Agent 版本为 ${host.agent_version || 'dev'}，与控制端版本 ${serverVersion} 不一致。${upgrading ? '升级正在后台执行，完成后版本会自动刷新。' : '可点击「一键升级」在后台通过保存的 SSH 凭据重装 Agent，升级期间主机会短暂离线。'}`
                             : `当前 Agent 版本为 ${host.agent_version || 'dev'}，与控制端版本 ${serverVersion} 不一致。该主机还没有保存的 SSH 安装信息，请先在「注册 / 安装」中完成一次 SSH 安装。`}
                           action={host.upgrade_ready
-                            ? <AgentUpgradeButton host={host} size="middle" onUpgraded={() => { window.setTimeout(load, 6000); }} />
+                            ? <AgentUpgradeButton host={host} size="middle" onUpgraded={load} />
                             : <Button size="small" onClick={() => setInstallOpen(true)}>重新安装</Button>}
                         />
                       )}
@@ -130,7 +139,7 @@ export function HostDetailPage() {
                         { key: 'hostname', label: '主机名', children: host.hostname || '—' },
                         { key: 'os', label: '操作系统', children: host.os || '—' },
                         { key: 'arch', label: '架构', children: host.arch || '—' },
-                        { key: 'version', label: 'Agent 版本', children: <Space size={6}><span className="mono">{host.agent_version || '—'}</span>{host.agent_enrolled && <AgentVersionTag agentVersion={host.agent_version} serverVersion={serverVersion} />}</Space> },
+                        { key: 'version', label: 'Agent 版本', children: <Space size={6} wrap><span className="mono">{host.agent_version || '—'}</span>{host.agent_enrolled && <AgentVersionTag agentVersion={host.agent_version} serverVersion={serverVersion} />}{host.upgrade_state === 'upgrading' && <Tag color="processing">后台升级中</Tag>}{host.upgrade_state === 'failed' && <Tooltip title={host.upgrade_error || '升级失败，请重试'}><Tag color="error">升级失败</Tag></Tooltip>}{host.upgrade_state === 'upgraded' && agentVersionState(host.agent_version, serverVersion) !== 'outdated' && <Tag color="success">已升级</Tag>}</Space> },
                         { key: 'serverVersion', label: '控制端版本', children: <span className="mono">{serverVersion || '—'}</span> },
                         { key: 'seen', label: '最后在线', children: formatDateTime(host.last_seen_at) },
                         { key: 'created', label: '创建时间', children: formatDateTime(host.created_at) },

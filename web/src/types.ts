@@ -17,6 +17,8 @@ export interface Host {
   hostname?: string;
   agent_enrolled: boolean;
   upgrade_ready?: boolean;
+  upgrade_state?: string;
+  upgrade_error?: string;
   enrollment_token?: string;
   created_at: string;
   updated_at: string;
