@@ -41,8 +41,116 @@ export function simpleTaskName(action: SimpleTaskAction, path: string): string {
   return `${label}：${path.trim()}`.slice(0, 100);
 }
 
+export const GENERATOR_DEFAULTS = {
+  path: 'test-data',
+  levels: 2,
+  dirsPerLevel: 10,
+  filesPerDir: 5,
+  dirName: 'dir-L{level}-{index}',
+  fileName: 'file-{index}.bin',
+  minSize: '1KB',
+  maxSize: '10KB',
+};
+
+export interface GeneratorInput {
+  path: string;
+  levels: number;
+  dirsPerLevel: number;
+  filesPerDir: number;
+  dirName: string;
+  fileName: string;
+  minSize: string;
+  maxSize: string;
+}
+
+export interface GeneratorEstimate {
+  dirs: number;
+  files: number;
+  minBytes: number;
+  maxBytes: number;
+}
+
+export function parseSizeBytes(value: string): number | null {
+  const text = value.trim();
+  if (!text) return 0;
+  const match = /^(\d+(?:\.\d+)?)\s*(B|KB|MB|GB|TB)?$/i.exec(text);
+  if (!match) return null;
+  const units: Record<string, number> = { '': 1, B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
+  const bytes = Number(match[1]) * units[(match[2] ?? '').toUpperCase()];
+  return Number.isSafeInteger(bytes) ? bytes : null;
+}
+
+export function estimateGenerateTree(input: GeneratorInput): GeneratorEstimate {
+  const levels = Math.max(1, Math.floor(input.levels) || 1);
+  const dirsPerLevel = Math.max(0, Math.floor(input.dirsPerLevel) || 0);
+  const filesPerDir = Math.max(0, Math.floor(input.filesPerDir) || 0);
+  let dirs = 0;
+  if (dirsPerLevel > 0) {
+    let power = 1;
+    for (let level = 1; level <= levels; level += 1) {
+      power *= dirsPerLevel;
+      dirs += power;
+      if (!Number.isSafeInteger(dirs)) return { dirs: Number.MAX_SAFE_INTEGER, files: Number.MAX_SAFE_INTEGER, minBytes: 0, maxBytes: Number.MAX_SAFE_INTEGER };
+    }
+  }
+  const files = (dirs || 1) * filesPerDir;
+  let minimum = parseSizeBytes(input.minSize);
+  let maximum = parseSizeBytes(input.maxSize);
+  if (!input.minSize.trim() && !input.maxSize.trim()) {
+    minimum = 1024;
+    maximum = 1024;
+  } else if (!input.maxSize.trim()) {
+    maximum = minimum;
+  } else if (!input.minSize.trim()) {
+    minimum = 0;
+  }
+  if (minimum === null || maximum === null || maximum < minimum) {
+    return { dirs, files, minBytes: 0, maxBytes: 0 };
+  }
+  return { dirs, files, minBytes: files * minimum, maxBytes: files * maximum };
+}
+
+export function buildGenerateTreeStep(input: GeneratorInput): TaskStep {
+  const value = input.path.trim().replace(/^[\\/]+/, '').replace(/[\\/]+$/, '');
+  if (!value) throw new Error('请输入用于存放测试数据的目录。');
+  if (/^[A-Za-z]:/.test(value) || value.includes('..')) throw new Error('目录必须是相对于根目录的相对路径，且不能包含 ..。');
+  const levels = Math.floor(input.levels) || 0;
+  const dirsPerLevel = Math.floor(input.dirsPerLevel) || 0;
+  const filesPerDir = Math.floor(input.filesPerDir) || 0;
+  if (levels < 1 || levels > 10) throw new Error('递归层级需要在 1 到 10 之间。');
+  if (dirsPerLevel < 0 || dirsPerLevel > 1000) throw new Error('每层目录数需要在 0 到 1000 之间。');
+  if (filesPerDir < 0 || filesPerDir > 1000) throw new Error('每个目录的文件数需要在 0 到 1000 之间。');
+  if (dirsPerLevel === 0 && filesPerDir === 0) throw new Error('每层目录数和每个目录文件数不能同时为 0。');
+  const dirName = input.dirName.trim() || GENERATOR_DEFAULTS.dirName;
+  const fileName = input.fileName.trim() || GENERATOR_DEFAULTS.fileName;
+  for (const [label, name] of [['目录名模板', dirName], ['文件名模板', fileName]] as const) {
+    if (/[\\/]/.test(name) || /[\u0000-\u001f]/.test(name)) throw new Error(`${label}不能包含路径分隔符。`);
+    if (name.replace(/\{(level|index)\}/g, 'x').trim() === '') throw new Error(`${label}无效。`);
+  }
+  const minimum = parseSizeBytes(input.minSize);
+  const maximum = parseSizeBytes(input.maxSize);
+  if (minimum === null || maximum === null) throw new Error('文件大小格式无效，例如 1KB、10MB。');
+  if (input.maxSize.trim() && maximum < minimum) throw new Error('最大文件不能小于最小文件。');
+  return {
+    type: 'generate_tree',
+    path: value,
+    levels: dirsPerLevel > 0 ? levels : 1,
+    dirs_per_level: dirsPerLevel,
+    files_per_dir: filesPerDir,
+    dir_name: dirName,
+    file_name: fileName,
+    min_size: input.minSize.trim() || undefined,
+    max_size: input.maxSize.trim() || undefined,
+  };
+}
+
+export function generatorTaskName(input: GeneratorInput): string {
+  const estimate = estimateGenerateTree(input);
+  return `生成测试数据：${input.path.trim()}（${estimate.dirs} 目录 / ${estimate.files} 文件）`.slice(0, 100);
+}
+
 export const STEP_FIELDS: Array<{ field: keyof TaskStep; description: string }> = [
-  { field: 'type', description: '步骤类型：create_file、append_file、overwrite_file、create_dir、rename_file、delete_files。' },
+  { field: 'type', description: '步骤类型：generate_tree、create_file、append_file、overwrite_file、create_dir、rename_file、delete_files。' },
   { field: 'path', description: '相对任务根目录的路径；支持 {{timestamp}}、{{random}}、{{hostname}} 模板。' },
   { field: 'destination', description: 'rename_file 的目标路径。' },
   { field: 'prefix', description: 'create_file 自动生成文件名时使用的前缀。' },
@@ -55,6 +163,11 @@ export const STEP_FIELDS: Array<{ field: keyof TaskStep; description: string }> 
   { field: 'encoding', description: 'text（默认）或 random；random 生成指定大小的随机字节。' },
   { field: 'repeat', description: '内容重复次数，默认 1。' },
   { field: 'older_than', description: 'delete_files 仅删除早于指定时长的文件，例如 24h。' },
+  { field: 'levels', description: 'generate_tree 递归层级数（1-10）。' },
+  { field: 'dirs_per_level', description: 'generate_tree 每层每个目录下创建的子目录数（0-1000）。' },
+  { field: 'files_per_dir', description: 'generate_tree 每个生成的目录内创建的文件数（0-1000）。' },
+  { field: 'dir_name', description: 'generate_tree 目录名模板，可用 {level} 与 {index}，默认 dir-L{level}-{index}。' },
+  { field: 'file_name', description: 'generate_tree 文件名模板，可用 {level} 与 {index}，默认 file-{index}.bin。' },
 ];
 
 export function parseSteps(value: string): TaskStep[] {

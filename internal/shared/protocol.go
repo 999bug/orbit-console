@@ -23,25 +23,31 @@ type Host struct {
 }
 
 type TaskStep struct {
-	Type        string `json:"type"`
-	Path        string `json:"path,omitempty"`
-	Destination string `json:"destination,omitempty"`
-	Prefix      string `json:"prefix,omitempty"`
-	Suffix      string `json:"suffix,omitempty"`
-	Pattern     string `json:"pattern,omitempty"`
-	Count       int    `json:"count,omitempty"`
-	MinSize     string `json:"min_size,omitempty"`
-	MaxSize     string `json:"max_size,omitempty"`
-	Content     string `json:"content,omitempty"`
-	Encoding    string `json:"encoding,omitempty"`
-	Repeat      int    `json:"repeat,omitempty"`
-	OlderThan   string `json:"older_than,omitempty"`
+	Type         string `json:"type"`
+	Path         string `json:"path,omitempty"`
+	Destination  string `json:"destination,omitempty"`
+	Prefix       string `json:"prefix,omitempty"`
+	Suffix       string `json:"suffix,omitempty"`
+	Pattern      string `json:"pattern,omitempty"`
+	Count        int    `json:"count,omitempty"`
+	MinSize      string `json:"min_size,omitempty"`
+	MaxSize      string `json:"max_size,omitempty"`
+	Content      string `json:"content,omitempty"`
+	Encoding     string `json:"encoding,omitempty"`
+	Repeat       int    `json:"repeat,omitempty"`
+	OlderThan    string `json:"older_than,omitempty"`
+	Levels       int    `json:"levels,omitempty"`
+	DirsPerLevel int    `json:"dirs_per_level,omitempty"`
+	FilesPerDir  int    `json:"files_per_dir,omitempty"`
+	DirName      string `json:"dir_name,omitempty"`
+	FileName     string `json:"file_name,omitempty"`
 }
 
 type ChangeTask struct {
 	ID             int64      `json:"id"`
 	HostID         int64      `json:"host_id"`
 	Name           string     `json:"name"`
+	Schedule       string     `json:"schedule"`
 	Cron           string     `json:"cron"`
 	Timezone       string     `json:"timezone"`
 	Root           string     `json:"root"`

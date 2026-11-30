@@ -223,6 +223,8 @@ a { color: var(--teal); }
 .task-action-options { display: flex; flex-wrap: wrap; }
 .task-path-preview { display: block; margin: -4px 0 18px; }
 .task-path-preview .mono { color: #385360; }
+.task-estimate { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 18px; padding: 12px 14px; background: #f6f9fa; border: 1px solid #e5edef; border-radius: 5px; }
+.task-type-tag { margin-left: 6px; }
 .switch-panel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; padding: 15px 16px 2px; background: #f6f9fa; border: 1px solid #e5edef; border-radius: 5px; }
 .switch-panel .ant-form-item { margin-bottom: 14px; }
 .code-editor, .command-box { font-family: var(--mono) !important; font-size: 12px !important; line-height: 1.65 !important; tab-size: 2; background: #f8fafb !important; }

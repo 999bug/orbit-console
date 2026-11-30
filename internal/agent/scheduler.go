@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,7 +47,7 @@ func (s *Scheduler) Replace(tasks []shared.ChangeTask) error {
 	started := make([]*cron.Cron, 0, len(tasks))
 	var scheduleErrors []string
 	for _, task := range tasks {
-		if !task.Enabled {
+		if !task.Enabled || strings.TrimSpace(task.Cron) == "" {
 			continue
 		}
 		if task.ID <= 0 {

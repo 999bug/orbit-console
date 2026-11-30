@@ -72,12 +72,18 @@ export interface TaskStep {
   encoding?: string;
   repeat?: number;
   older_than?: string;
+  levels?: number;
+  dirs_per_level?: number;
+  files_per_dir?: number;
+  dir_name?: string;
+  file_name?: string;
 }
 
 export interface ChangeTask {
   id: number;
   host_id: number;
   name: string;
+  schedule: string;
   cron: string;
   timezone: string;
   root: string;
@@ -97,6 +103,7 @@ export interface ChangeTask {
 export interface TaskInput {
   name: string;
   host_id: number;
+  schedule: string;
   cron: string;
   timezone: string;
   root: string;

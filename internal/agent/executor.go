@@ -159,6 +159,8 @@ func (s *executionState) executeStep(ctx context.Context, step shared.TaskStep, 
 		return s.renameFile(step, stepNumber)
 	case "delete_files":
 		return s.deleteFiles(ctx, step, stepNumber)
+	case "generate_tree":
+		return s.generateTree(ctx, step, stepNumber)
 	default:
 		return fmt.Errorf("unsupported task step %q", step.Type)
 	}
@@ -665,6 +667,8 @@ func expandTaskStep(step shared.TaskStep, now time.Time, hostname string) shared
 	step.Suffix = replacer.Replace(step.Suffix)
 	step.Content = replacer.Replace(step.Content)
 	step.Pattern = replacer.Replace(step.Pattern)
+	step.DirName = replacer.Replace(step.DirName)
+	step.FileName = replacer.Replace(step.FileName)
 	return step
 }
 

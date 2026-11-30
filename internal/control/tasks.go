@@ -15,7 +15,7 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-const taskColumns = `id, host_id, name, cron, timezone, root, steps, enabled, dry_run, stop_on_error, timeout_seconds, max_files, max_bytes, version, next_run_at, created_at, updated_at`
+const taskColumns = `id, host_id, name, schedule, cron, timezone, root, steps, enabled, dry_run, stop_on_error, timeout_seconds, max_files, max_bytes, version, next_run_at, created_at, updated_at`
 
 func scanTask(scanner rowScanner) (shared.ChangeTask, error) {
 	var task shared.ChangeTask
@@ -23,7 +23,7 @@ func scanTask(scanner rowScanner) (shared.ChangeTask, error) {
 	var enabled, dryRun, stopOnError int
 	var nextRun sql.NullTime
 	err := scanner.Scan(
-		&task.ID, &task.HostID, &task.Name, &task.Cron, &task.Timezone, &task.Root,
+		&task.ID, &task.HostID, &task.Name, &task.Schedule, &task.Cron, &task.Timezone, &task.Root,
 		&steps, &enabled, &dryRun, &stopOnError, &task.TimeoutSeconds, &task.MaxFiles,
 		&task.MaxBytes, &task.Version, &nextRun, &task.CreatedAt, &task.UpdatedAt,
 	)
@@ -95,12 +95,19 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "task name is required")
 		return
 	}
+	if task.Schedule == "once" && !s.hostOnline(task.HostID) {
+		writeError(w, http.StatusConflict, "host is offline; a one-time task must run immediately")
+		return
+	}
 	applyTaskDefaults(&task)
 	steps, _ := json.Marshal(task.Steps)
 	now := time.Now().UTC()
-	next := nextTaskRun(task.Cron, task.Timezone, now)
-	result, err := s.db.Exec(`INSERT INTO change_tasks(host_id, name, cron, timezone, root, steps, enabled, dry_run, stop_on_error, timeout_seconds, max_files, max_bytes, version, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-		task.HostID, task.Name, task.Cron, task.Timezone, task.Root, string(steps), boolInt(task.Enabled), boolInt(task.DryRun), boolInt(task.StopOnError), task.TimeoutSeconds, task.MaxFiles, task.MaxBytes, next, now, now)
+	var next *time.Time
+	if task.Schedule == "cron" {
+		next = nextTaskRun(task.Cron, task.Timezone, now)
+	}
+	result, err := s.db.Exec(`INSERT INTO change_tasks(host_id, name, schedule, cron, timezone, root, steps, enabled, dry_run, stop_on_error, timeout_seconds, max_files, max_bytes, version, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+		task.HostID, task.Name, task.Schedule, task.Cron, task.Timezone, task.Root, string(steps), boolInt(task.Enabled), boolInt(task.DryRun), boolInt(task.StopOnError), task.TimeoutSeconds, task.MaxFiles, task.MaxBytes, next, now, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create task")
 		return
@@ -111,7 +118,14 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load task")
 		return
 	}
-	s.audit(user, r, "task.create", "task", fmt.Sprint(id), map[string]any{"name": task.Name, "host_id": task.HostID})
+	if task.Schedule == "once" {
+		if _, err := s.enqueueTaskRun(created, "once"); err != nil {
+			_, _ = s.db.Exec(`DELETE FROM change_tasks WHERE id = ?`, id)
+			writeError(w, http.StatusInternalServerError, "failed to start one-time task; task was not created")
+			return
+		}
+	}
+	s.audit(user, r, "task.create", "task", fmt.Sprint(id), map[string]any{"name": task.Name, "host_id": task.HostID, "schedule": task.Schedule})
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -157,9 +171,12 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 	applyTaskDefaults(&task)
 	steps, _ := json.Marshal(task.Steps)
 	now := time.Now().UTC()
-	next := nextTaskRun(task.Cron, task.Timezone, now)
-	_, err = s.db.Exec(`UPDATE change_tasks SET name = ?, cron = ?, timezone = ?, root = ?, steps = ?, enabled = ?, dry_run = ?, stop_on_error = ?, timeout_seconds = ?, max_files = ?, max_bytes = ?, version = version + 1, next_run_at = ?, updated_at = ? WHERE id = ?`,
-		task.Name, task.Cron, task.Timezone, task.Root, string(steps), boolInt(task.Enabled), boolInt(task.DryRun), boolInt(task.StopOnError), task.TimeoutSeconds, task.MaxFiles, task.MaxBytes, next, now, id)
+	var next *time.Time
+	if task.Schedule == "cron" {
+		next = nextTaskRun(task.Cron, task.Timezone, now)
+	}
+	_, err = s.db.Exec(`UPDATE change_tasks SET name = ?, schedule = ?, cron = ?, timezone = ?, root = ?, steps = ?, enabled = ?, dry_run = ?, stop_on_error = ?, timeout_seconds = ?, max_files = ?, max_bytes = ?, version = version + 1, next_run_at = ?, updated_at = ? WHERE id = ?`,
+		task.Name, task.Schedule, task.Cron, task.Timezone, task.Root, string(steps), boolInt(task.Enabled), boolInt(task.DryRun), boolInt(task.StopOnError), task.TimeoutSeconds, task.MaxFiles, task.MaxBytes, next, now, id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update task")
 		return
@@ -207,22 +224,33 @@ func (s *Server) handleRunTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "host is offline")
 		return
 	}
+	runID, err := s.enqueueTaskRun(task, "manual")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to run task")
+		return
+	}
+	s.audit(user, r, "task.run", "task", fmt.Sprint(task.ID), map[string]string{"run_id": runID})
+	writeJSON(w, http.StatusAccepted, map[string]string{"run_id": runID, "status": "pending"})
+}
+
+// enqueueTaskRun records a pending run and queues the run_task command for the host.
+func (s *Server) enqueueTaskRun(task shared.ChangeTask, trigger string) (string, error) {
+	if trigger == "" {
+		trigger = "manual"
+	}
 	runID, err := randomToken("run_", 16)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to create run")
-		return
+		return "", err
 	}
 	now := time.Now().UTC()
-	_, err = s.db.Exec(`INSERT INTO task_runs(id, host_id, task_id, task_name, trigger, status, started_at, stats, step_logs, created_at) VALUES(?, ?, ?, ?, 'manual', 'pending', ?, '{}', '[]', ?)`, runID, task.HostID, task.ID, task.Name, now, now)
+	_, err = s.db.Exec(`INSERT INTO task_runs(id, host_id, task_id, task_name, trigger, status, started_at, stats, step_logs, created_at) VALUES(?, ?, ?, ?, ?, 'pending', ?, '{}', '[]', ?)`, runID, task.HostID, task.ID, task.Name, trigger, now, now)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to create run")
-		return
+		return "", err
 	}
-	payload, _ := json.Marshal(map[string]any{"run_id": runID, "task": task})
+	payload, _ := json.Marshal(map[string]any{"run_id": runID, "task": task, "trigger": trigger})
 	commandID, err := randomToken("cmd_", 16)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to create command")
-		return
+		return "", err
 	}
 	expiresAt := now.Add(10 * time.Minute)
 	if taskTimeout := time.Duration(task.TimeoutSeconds)*time.Second + 5*time.Minute; taskTimeout > 10*time.Minute {
@@ -230,11 +258,9 @@ func (s *Server) handleRunTask(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err = s.db.Exec(`INSERT INTO commands(id, host_id, type, payload, expires_at) VALUES(?, ?, 'run_task', ?, ?)`, commandID, task.HostID, string(payload), expiresAt)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to queue task")
-		return
+		return "", err
 	}
-	s.audit(user, r, "task.run", "task", fmt.Sprint(task.ID), map[string]string{"run_id": runID})
-	writeJSON(w, http.StatusAccepted, map[string]string{"run_id": runID, "command_id": commandID, "status": "pending"})
+	return runID, nil
 }
 
 func (s *Server) validateTask(task *shared.ChangeTask) error {
@@ -245,11 +271,23 @@ func (s *Server) validateTask(task *shared.ChangeTask) error {
 	if err != nil {
 		return fmt.Errorf("host not found")
 	}
-	if task.Cron == "" {
-		return fmt.Errorf("cron is required")
+	schedule := strings.TrimSpace(task.Schedule)
+	if schedule == "" {
+		schedule = "cron"
 	}
-	if _, err := cron.ParseStandard(task.Cron); err != nil {
-		return fmt.Errorf("invalid cron expression")
+	if schedule != "cron" && schedule != "once" {
+		return fmt.Errorf("schedule must be cron or once")
+	}
+	task.Schedule = schedule
+	if schedule == "once" {
+		task.Cron = ""
+	} else {
+		if task.Cron == "" {
+			return fmt.Errorf("cron is required")
+		}
+		if _, err := cron.ParseStandard(task.Cron); err != nil {
+			return fmt.Errorf("invalid cron expression")
+		}
 	}
 	if task.Timezone == "" {
 		task.Timezone = "UTC"
@@ -282,10 +320,21 @@ func (s *Server) validateTask(task *shared.ChangeTask) error {
 	if len(task.Steps) == 0 {
 		return fmt.Errorf("at least one step is required")
 	}
-	allowed := map[string]bool{"create_file": true, "append_file": true, "overwrite_file": true, "create_dir": true, "rename_file": true, "delete_files": true}
+	allowed := map[string]bool{"create_file": true, "append_file": true, "overwrite_file": true, "create_dir": true, "rename_file": true, "delete_files": true, "generate_tree": true}
 	for _, step := range task.Steps {
 		if !allowed[step.Type] {
 			return fmt.Errorf("unsupported step type: %s", step.Type)
+		}
+		if step.Type == "generate_tree" {
+			if step.Levels < 0 || step.DirsPerLevel < 0 || step.FilesPerDir < 0 {
+				return fmt.Errorf("generate_tree counts must not be negative")
+			}
+			if step.Levels > 10 || step.DirsPerLevel > 1000 || step.FilesPerDir > 1000 {
+				return fmt.Errorf("generate_tree values are too large")
+			}
+			if step.DirsPerLevel == 0 && step.FilesPerDir == 0 {
+				return fmt.Errorf("generate_tree requires dirs_per_level or files_per_dir")
+			}
 		}
 	}
 	return nil
@@ -304,6 +353,9 @@ func applyTaskDefaults(task *shared.ChangeTask) {
 }
 
 func nextTaskRun(spec, timezone string, after time.Time) *time.Time {
+	if spec == "" {
+		return nil
+	}
 	schedule, err := cron.ParseStandard(spec)
 	if err != nil {
 		return nil

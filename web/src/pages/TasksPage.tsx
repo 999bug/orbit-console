@@ -120,7 +120,7 @@ export function TasksPanel({ lockHostId, initialHostId }: TasksPanelProps) {
       title: '任务名称',
       dataIndex: 'name',
       width: 210,
-      render: (name: string, task) => <div className="table-primary"><span>{name}</span><span className="table-secondary">{displayHost(hosts, task.host_id)}</span></div>,
+      render: (name: string, task) => <div className="table-primary"><span>{name}{task.schedule === 'once' && <Tag color="purple" className="task-type-tag">一次性</Tag>}</span><span className="table-secondary">{displayHost(hosts, task.host_id)}</span></div>,
     },
     {
       title: '启用',
@@ -132,7 +132,9 @@ export function TasksPanel({ lockHostId, initialHostId }: TasksPanelProps) {
       title: '调度计划',
       key: 'cron',
       width: 200,
-      render: (_, task) => <div className="table-primary"><span className="mono">{task.cron}</span><span className="table-secondary">{task.timezone}</span></div>,
+      render: (_, task) => task.schedule === 'once'
+        ? <div className="table-primary"><span>一次性</span><span className="table-secondary">创建后立即执行</span></div>
+        : <div className="table-primary"><span className="mono">{task.cron}</span><span className="table-secondary">{task.timezone}</span></div>,
     },
     { title: '根目录', dataIndex: 'root', width: 170, render: (root: string) => <span className="mono path-text">{root}</span> },
     {
@@ -147,7 +149,7 @@ export function TasksPanel({ lockHostId, initialHostId }: TasksPanelProps) {
       width: 150,
       render: (_, task) => <div className="table-primary"><span>{task.max_files} 文件</span><span className="table-secondary">{formatBytes(task.max_bytes)}</span></div>,
     },
-    { title: '下次运行', dataIndex: 'next_run_at', width: 180, render: (value?: string) => <span className="mono">{formatDateTime(value)}</span> },
+    { title: '下次运行', dataIndex: 'next_run_at', width: 180, render: (value: string | undefined, task) => <span className="mono">{task.schedule === 'once' ? '—' : formatDateTime(value)}</span> },
     {
       title: '操作',
       key: 'actions',
@@ -200,7 +202,7 @@ export function TasksPage() {
   const initialHostId = Number(searchParams.get('host_id')) || undefined;
   return (
     <div>
-      <div className="page-header"><div><Typography.Title level={2} className="page-header__title">变更任务</Typography.Title><Typography.Text type="secondary">编排定时文件变更，设置边界、策略与执行限额</Typography.Text></div><ScheduleOutlined className="header-watermark" /></div>
+      <div className="page-header"><div><Typography.Title level={2} className="page-header__title">变更任务</Typography.Title><Typography.Text type="secondary">编排一次性或定时文件变更，支持批量造数、dry-run 与执行限额</Typography.Text></div><ScheduleOutlined className="header-watermark" /></div>
       <Card variant="borderless" className="content-card"><TasksPanel initialHostId={initialHostId} /></Card>
     </div>
   );

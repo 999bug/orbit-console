@@ -73,6 +73,7 @@ export function statusColor(status: string): string {
 export function triggerLabel(trigger: string): string {
   const labels: Record<string, string> = {
     manual: '手动',
+    once: '一次性',
     cron: '定时',
     schedule: '定时',
     scheduled: '定时',

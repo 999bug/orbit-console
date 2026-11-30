@@ -78,6 +78,7 @@ func migrate(db *sql.DB) error {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
 			name TEXT NOT NULL,
+			schedule TEXT NOT NULL DEFAULT 'cron',
 			cron TEXT NOT NULL,
 			timezone TEXT NOT NULL,
 			root TEXT NOT NULL,
@@ -278,6 +279,7 @@ func migrate(db *sql.DB) error {
 		{table: "worker_jobs", name: "cancel_requested", definition: "INTEGER NOT NULL DEFAULT 0"},
 		{table: "worker_jobs", name: "idempotency_key", definition: "TEXT NOT NULL DEFAULT ''"},
 		{table: "worker_jobs", name: "attempt", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{table: "change_tasks", name: "schedule", definition: "TEXT NOT NULL DEFAULT 'cron'"},
 	} {
 		if err := addColumnIfMissing(db, column.table, column.name, column.definition); err != nil {
 			return fmt.Errorf("migrate: %w", err)
