@@ -8,6 +8,8 @@ import (
 	"orbit-console/internal/control"
 )
 
+var buildVersion = "dev"
+
 func main() {
 	listen := flag.String("listen", env("ORBITCONSOLE_LISTEN", ":8080"), "HTTP listen address")
 	dataDir := flag.String("data-dir", env("ORBITCONSOLE_DATA_DIR", "./data"), "data directory")
@@ -16,7 +18,7 @@ func main() {
 	adminPassword := flag.String("admin-password", os.Getenv("ORBITCONSOLE_ADMIN_PASSWORD"), "initial admin password")
 	agentBinDir := flag.String("agent-bin-dir", env("ORBITCONSOLE_AGENT_BIN_DIR", "./bin"), "directory containing Linux agent binaries")
 	workerJar := flag.String("worker-jar", env("ORBITCONSOLE_WORKER_JAR", ""), "Hadoop Worker JAR path (default: <agent-bin-dir>/hadoop-worker.jar)")
-	version := flag.String("version", "dev", "build version")
+	version := flag.String("version", buildVersion, "build version")
 	flag.Parse()
 
 	server, err := control.NewServer(control.Config{

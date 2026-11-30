@@ -4,6 +4,8 @@ import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { HostFormModal } from '@/components/HostFormModal';
+import { AgentUpgradeButton } from '@/components/AgentUpgradeButton';
+import { AgentVersionTag, agentVersionState } from '@/components/AgentVersionTag';
 import { PageState } from '@/components/PageState';
 import { QuickAddHostModal } from '@/components/QuickAddHostModal';
 import type { QuickAddInstallDraft } from '@/components/QuickAddHostModal';
@@ -21,6 +23,7 @@ export function HostsPage() {
   const canManage = user?.role === 'admin';
   const navigate = useNavigate();
   const [hosts, setHosts] = useState<Host[]>([]);
+  const [serverVersion, setServerVersion] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [search, setSearch] = useState('');
@@ -47,6 +50,14 @@ export function HostsPage() {
   }, []);
 
   useEffect(() => load(), [load]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.health(controller.signal)
+      .then((health) => setServerVersion(health.version))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase();
@@ -112,7 +123,20 @@ export function HostsPage() {
     { title: '系统', key: 'os', width: 120, render: (_, host) => host.os ? `${host.os} / ${host.arch ?? '—'}` : '—' },
     { title: '允许根目录', dataIndex: 'allowed_roots', width: 220, render: (roots: string[]) => <Space size={[4, 4]} wrap>{roots.slice(0, 3).map((root) => <Tag key={root} className="mono">{root}</Tag>)}{roots.length > 3 && <Tag>+{roots.length - 3}</Tag>}</Space> },
     { title: '最后在线', dataIndex: 'last_seen_at', width: 180, render: (value: string) => <span className="mono">{formatDateTime(value)}</span> },
-    { title: 'Agent', dataIndex: 'agent_version', width: 100, render: (version: string) => version ? <span className="mono">{version}</span> : '—' },
+    { title: 'Agent 版本', key: 'agent', width: 200, render: (_, host) => {
+      const outdated = host.agent_enrolled && agentVersionState(host.agent_version, serverVersion) === 'outdated';
+      return (
+        <div className="table-primary">
+          <span className="mono">{host.agent_version || '—'}</span>
+          <Space size={4} wrap>
+            {host.agent_enrolled ? <AgentVersionTag agentVersion={host.agent_version} serverVersion={serverVersion} /> : <Tag>未注册</Tag>}
+            {outdated && canManage && (host.upgrade_ready
+              ? <AgentUpgradeButton host={host} label="升级" onUpgraded={() => { window.setTimeout(load, 6000); }} />
+              : <Button type="link" size="small" icon={<ThunderboltOutlined />} onClick={() => { setInstallDraft(undefined); setEnrollHost(host); }}>升级</Button>)}
+          </Space>
+        </div>
+      );
+    } },
     {
       title: '操作',
       key: 'actions',
@@ -133,7 +157,7 @@ export function HostsPage() {
   return (
     <div>
       <div className="page-header">
-        <div><Typography.Title level={2} className="page-header__title">主机管理</Typography.Title><Typography.Text type="secondary">管理受控 Linux 主机、访问边界与 Agent 安装</Typography.Text></div>
+        <div><Typography.Title level={2} className="page-header__title">主机管理</Typography.Title><Typography.Text type="secondary">管理受控 Linux 主机、访问边界与 Agent 安装{serverVersion ? ` · 控制端版本 ${serverVersion}` : ''}</Typography.Text></div>
         <Space wrap>
           <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
           {canManage && <Button icon={<KeyOutlined />} onClick={() => setCredentialsOpen(true)}>SSH 凭据</Button>}

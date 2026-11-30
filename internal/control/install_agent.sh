@@ -180,7 +180,8 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now orbit-console-agent
+systemctl enable orbit-console-agent
+systemctl restart orbit-console-agent
 if (( ${#ALLOWED_ROOTS[@]} > 0 )); then
   if [[ "$PERMISSION_WARNINGS" == true ]]; then
     echo "Configured ACL access for ${#ALLOWED_ROOTS[@]} allowed root(s) with warnings; review setfacl errors above."

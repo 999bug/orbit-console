@@ -1,9 +1,11 @@
 import { ApartmentOutlined, CloudServerOutlined, EditOutlined, FileTextOutlined, HistoryOutlined, InfoCircleOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
-import { Button, Card, Descriptions, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Space, Tabs, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { FileManager } from '@/components/FileManager';
 import { HostFormModal } from '@/components/HostFormModal';
+import { AgentUpgradeButton } from '@/components/AgentUpgradeButton';
+import { AgentVersionTag, agentVersionState } from '@/components/AgentVersionTag';
 import { PageState } from '@/components/PageState';
 import { SshInstallDrawer } from '@/components/SshInstallDrawer';
 import { StatusTag } from '@/components/StatusTag';
@@ -24,6 +26,7 @@ export function HostDetailPage() {
   const requestedTab = searchParams.get('tab') ?? 'info';
   const activeTab = ['files', 'tasks', 'runs', 'info'].includes(requestedTab) ? requestedTab : 'info';
   const [host, setHost] = useState<Host>();
+  const [serverVersion, setServerVersion] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [installOpen, setInstallOpen] = useState(false);
@@ -50,6 +53,14 @@ export function HostDetailPage() {
   }, [hostId]);
 
   useEffect(() => load(), [load]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.health(controller.signal)
+      .then((health) => setServerVersion(health.version))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   return (
     <div>
@@ -98,6 +109,20 @@ export function HostDetailPage() {
                   label: <span><InfoCircleOutlined />主机信息</span>,
                   children: (
                     <div className="tab-content host-info">
+                      {host.agent_enrolled && agentVersionState(host.agent_version, serverVersion) === 'outdated' && (
+                        <Alert
+                          type="warning"
+                          showIcon
+                          style={{ marginBottom: 16 }}
+                          message="Agent 版本待升级"
+                          description={host.upgrade_ready
+                            ? `当前 Agent 版本为 ${host.agent_version || 'dev'}，与控制端版本 ${serverVersion} 不一致。可点击「一键升级」通过保存的 SSH 凭据重装 Agent，升级期间主机会短暂离线。`
+                            : `当前 Agent 版本为 ${host.agent_version || 'dev'}，与控制端版本 ${serverVersion} 不一致。该主机还没有保存的 SSH 安装信息，请先在「注册 / 安装」中完成一次 SSH 安装。`}
+                          action={host.upgrade_ready
+                            ? <AgentUpgradeButton host={host} size="middle" onUpgraded={() => { window.setTimeout(load, 6000); }} />
+                            : <Button size="small" onClick={() => setInstallOpen(true)}>重新安装</Button>}
+                        />
+                      )}
                       <Descriptions title="主机与 Agent" column={{ xs: 1, sm: 2, xl: 3 }} bordered size="small" items={[
                         { key: 'id', label: '主机 ID', children: <span className="mono">#{host.id}</span> },
                         { key: 'status', label: '连接状态', children: <StatusTag status={host.status} /> },
@@ -105,7 +130,8 @@ export function HostDetailPage() {
                         { key: 'hostname', label: '主机名', children: host.hostname || '—' },
                         { key: 'os', label: '操作系统', children: host.os || '—' },
                         { key: 'arch', label: '架构', children: host.arch || '—' },
-                        { key: 'version', label: 'Agent 版本', children: <span className="mono">{host.agent_version || '—'}</span> },
+                        { key: 'version', label: 'Agent 版本', children: <Space size={6}><span className="mono">{host.agent_version || '—'}</span>{host.agent_enrolled && <AgentVersionTag agentVersion={host.agent_version} serverVersion={serverVersion} />}</Space> },
+                        { key: 'serverVersion', label: '控制端版本', children: <span className="mono">{serverVersion || '—'}</span> },
                         { key: 'seen', label: '最后在线', children: formatDateTime(host.last_seen_at) },
                         { key: 'created', label: '创建时间', children: formatDateTime(host.created_at) },
                         { key: 'updated', label: '更新时间', children: formatDateTime(host.updated_at) },

@@ -82,6 +82,17 @@ export function triggerLabel(trigger: string): string {
   return labels[trigger] ?? trigger;
 }
 
+export function runErrorHint(error?: string): string | undefined {
+  if (!error) return undefined;
+  if (error.includes('unsupported task step')) {
+    return '目标主机的 Agent 版本较旧，不支持该任务步骤。请在主机管理中对这台主机点击“升级”（或“注册 / 安装”重新生成安装命令）升级 Agent，升级完成后点击“立即执行”重跑。';
+  }
+  if (error.includes('one-time task must run immediately')) {
+    return '一次性任务需要目标主机在线，请先上线 Agent 或改为周期性任务。';
+  }
+  return undefined;
+}
+
 export function isWindowsPath(path: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\');
 }

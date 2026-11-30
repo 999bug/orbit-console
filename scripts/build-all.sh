@@ -14,6 +14,11 @@ done
 
 mkdir -p bin
 
+build_version="$(date +%Y%m%d.%H%M)-$(git rev-parse --short HEAD 2>/dev/null || echo nogit)"
+agent_ldflags="-X main.version=$build_version"
+control_ldflags="-X main.buildVersion=$build_version"
+echo "build version: $build_version"
+
 compute_source_stamp() {
   {
     find cmd internal -type f \
@@ -51,11 +56,11 @@ fi
 
 (cd web && npm install)
 (cd web && npm run build)
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o bin/orbit-console-control-windows-amd64.exe ./cmd/control
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o bin/orbit-console-agent-windows-amd64.exe ./cmd/agent
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/orbit-console-control-linux-amd64 ./cmd/control
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/orbit-console-control-linux-arm64 ./cmd/control
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/orbit-console-agent-linux-amd64 ./cmd/agent
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/orbit-console-agent-linux-arm64 ./cmd/agent
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "$control_ldflags" -o bin/orbit-console-control-windows-amd64.exe ./cmd/control
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "$agent_ldflags" -o bin/orbit-console-agent-windows-amd64.exe ./cmd/agent
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$control_ldflags" -o bin/orbit-console-control-linux-amd64 ./cmd/control
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "$control_ldflags" -o bin/orbit-console-control-linux-arm64 ./cmd/control
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$agent_ldflags" -o bin/orbit-console-agent-linux-amd64 ./cmd/agent
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "$agent_ldflags" -o bin/orbit-console-agent-linux-arm64 ./cmd/agent
 printf '%s\n' "$stamp" > "$stamp_file"
 echo "build complete: bin/"

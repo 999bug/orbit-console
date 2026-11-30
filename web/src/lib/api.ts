@@ -150,6 +150,9 @@ export const api = {
   logout() {
     return request<void>('/api/auth/logout', { method: 'POST' }, true);
   },
+  health(signal?: AbortSignal) {
+    return request<{ status: string; version: string }>('/api/health', { signal }, true);
+  },
   dashboard(signal?: AbortSignal) {
     return request<DashboardStats>('/api/dashboard', { signal });
   },
@@ -197,6 +200,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     });
+  },
+  upgradeHost(id: number) {
+    return request<{ ok: boolean; output?: string }>(`/api/hosts/${id}/upgrade`, { method: 'POST' });
   },
   repairPermissions(id: number, input: PermissionRepairInput) {
     return request<unknown>(`/api/hosts/${id}/repair-permissions`, {

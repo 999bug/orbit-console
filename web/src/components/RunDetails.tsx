@@ -2,7 +2,7 @@ import { Alert, Button, Descriptions, Drawer, Space, Table, Tag, Typography } fr
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
-import { formatBytes, formatDateTime, formatDuration, triggerLabel } from '@/lib/format';
+import { formatBytes, formatDateTime, formatDuration, runErrorHint, triggerLabel } from '@/lib/format';
 import type { StepLog, TaskRun } from '@/types';
 import { PageState } from './PageState';
 import { StatusTag } from './StatusTag';
@@ -95,7 +95,19 @@ export function RunDetails({ runId, initialRun, onClose }: RunDetailsProps) {
                 <Descriptions.Item label="写入大小">{formatBytes(run.stats?.bytes_written ?? 0)}</Descriptions.Item>
               </Descriptions>
             </div>
-            {run.error && <Alert type="error" showIcon message="执行错误" description={<span className="mono error-wrap">{run.error}</span>} />}
+            {run.error && (
+              <Alert
+                type="error"
+                showIcon
+                message="执行错误"
+                description={(
+                  <Space direction="vertical" size={4}>
+                    {runErrorHint(run.error) && <span>{runErrorHint(run.error)}</span>}
+                    <span className="mono error-wrap">{run.error}</span>
+                  </Space>
+                )}
+              />
+            )}
             <div>
               <Typography.Title level={5}>步骤日志</Typography.Title>
               <Table<StepLog>

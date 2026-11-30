@@ -5,13 +5,24 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-function Invoke-GoBuild([string]$Output, [string]$Package) {
-    go build -o $Output $Package
+function Invoke-GoBuild([string]$Output, [string]$Package, [string]$Ldflags) {
+    go build -o $Output "-ldflags=$Ldflags" $Package
     if ($LASTEXITCODE -ne 0) { throw "go build failed: $Package -> $Output" }
 }
 
 Set-Location (Split-Path -Parent $PSScriptRoot)
 New-Item -ItemType Directory -Force -Path bin | Out-Null
+
+$gitSha = 'nogit'
+try {
+    $shaOutput = git rev-parse --short HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $shaOutput) { $gitSha = $shaOutput.Trim() }
+}
+catch { }
+$buildVersion = "$(Get-Date -Format 'yyyyMMdd.HHmm')-$gitSha"
+$agentLdflags = "-X main.version=$buildVersion"
+$controlLdflags = "-X main.buildVersion=$buildVersion"
+Write-Host "build version: $buildVersion"
 
 function Get-SourceFiles {
     $files = @()
@@ -106,18 +117,18 @@ $controlOutput = 'bin/orbit-console-control-windows-amd64.exe'
 if ($Startup) {
     $controlOutput = $newControl
 }
-Invoke-GoBuild $controlOutput ./cmd/control
-Invoke-GoBuild 'bin/orbit-console-agent-windows-amd64.exe' ./cmd/agent
+Invoke-GoBuild $controlOutput ./cmd/control $controlLdflags
+Invoke-GoBuild 'bin/orbit-console-agent-windows-amd64.exe' ./cmd/agent $agentLdflags
 $env:GOOS = "linux"
 $env:GOARCH = "amd64"
 if (-not $Startup) {
-    Invoke-GoBuild 'bin/orbit-console-control-linux-amd64' ./cmd/control
+    Invoke-GoBuild 'bin/orbit-console-control-linux-amd64' ./cmd/control $controlLdflags
 }
-Invoke-GoBuild 'bin/orbit-console-agent-linux-amd64' ./cmd/agent
+Invoke-GoBuild 'bin/orbit-console-agent-linux-amd64' ./cmd/agent $agentLdflags
 $env:GOARCH = "arm64"
 if (-not $Startup) {
-    Invoke-GoBuild 'bin/orbit-console-control-linux-arm64' ./cmd/control
+    Invoke-GoBuild 'bin/orbit-console-control-linux-arm64' ./cmd/control $controlLdflags
 }
-Invoke-GoBuild 'bin/orbit-console-agent-linux-arm64' ./cmd/agent
+Invoke-GoBuild 'bin/orbit-console-agent-linux-arm64' ./cmd/agent $agentLdflags
 Set-Content -LiteralPath $stampPath -Value $stamp -Encoding ASCII
 Write-Host 'build complete: bin/'

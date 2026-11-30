@@ -152,6 +152,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/hosts/{id}", s.handleDeleteHost)
 	mux.HandleFunc("POST /api/hosts/{id}/ssh-test", s.handleSSHTest)
 	mux.HandleFunc("POST /api/hosts/{id}/provision", s.handleProvision)
+	mux.HandleFunc("POST /api/hosts/{id}/upgrade", s.handleUpgrade)
 	mux.HandleFunc("POST /api/hosts/{id}/repair-permissions", s.handleRepairPermissions)
 	mux.HandleFunc("GET /api/hosts/{id}/install-command", s.handleInstallCommand)
 	mux.HandleFunc("POST /api/hosts/quick-add", s.handleQuickAddHost)

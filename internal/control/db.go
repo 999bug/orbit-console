@@ -280,6 +280,11 @@ func migrate(db *sql.DB) error {
 		{table: "worker_jobs", name: "idempotency_key", definition: "TEXT NOT NULL DEFAULT ''"},
 		{table: "worker_jobs", name: "attempt", definition: "INTEGER NOT NULL DEFAULT 0"},
 		{table: "change_tasks", name: "schedule", definition: "TEXT NOT NULL DEFAULT 'cron'"},
+		{table: "hosts", name: "provision_credential_id", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{table: "hosts", name: "provision_address", definition: "TEXT NOT NULL DEFAULT ''"},
+		{table: "hosts", name: "provision_port", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{table: "hosts", name: "provision_fingerprint", definition: "TEXT NOT NULL DEFAULT ''"},
+		{table: "hosts", name: "provision_install_root", definition: "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := addColumnIfMissing(db, column.table, column.name, column.definition); err != nil {
 			return fmt.Errorf("migrate: %w", err)

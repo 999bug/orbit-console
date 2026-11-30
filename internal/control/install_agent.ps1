@@ -89,8 +89,9 @@ $downloadUrl = '{0}/api/agent/download/{1}?os=windows&arch=amd64' -f $Server, $T
 Write-Host "Downloading agent from $downloadUrl"
 $tmpPath = $binPath + '.download'
 Invoke-WebRequest -UseBasicParsing -Uri $downloadUrl -OutFile $tmpPath
-Move-Item -Force -LiteralPath $tmpPath -Destination $binPath
 
+# The running agent locks the executable, so stop the scheduled task and any
+# leftover process before replacing the binary (fresh install and upgrades).
 $query = Invoke-Schtasks ('/Query /TN "' + $TaskName + '"')
 if ($query.Code -eq 0) {
   [void](Invoke-Schtasks ('/End /TN "' + $TaskName + '"'))
@@ -98,6 +99,21 @@ if ($query.Code -eq 0) {
   if ($delete.Code -ne 0) {
     Stop-Installer "failed to remove the existing OrbitConsoleAgent task: $($delete.Output)"
   }
+}
+Get-Process -Name 'orbit-console-agent' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+$replaced = $false
+for ($attempt = 0; $attempt -lt 10; $attempt++) {
+  try {
+    Move-Item -Force -LiteralPath $tmpPath -Destination $binPath
+    $replaced = $true
+    break
+  } catch {
+    Start-Sleep -Milliseconds 500
+  }
+}
+if (-not $replaced) {
+  Stop-Installer "failed to replace $binPath; stop the running agent process and retry"
 }
 
 $launcher = @"

@@ -82,6 +82,75 @@ func TestInstallCommandRequiresChangeConfirmation(t *testing.T) {
 	}
 }
 
+func TestUpgradeRequiresSavedProvisionInfo(t *testing.T) {
+	_, base, admin := newOptimizationServer(t)
+	host := createPermissionTestHost(t, base, admin)
+
+	response, body := doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/upgrade", base, host.ID), nil, nil)
+	if response.StatusCode != http.StatusConflict {
+		t.Fatalf("upgrade without provision info status = %d: %s", response.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "no saved SSH install info") {
+		t.Fatalf("upgrade missing guidance error: %s", body)
+	}
+}
+
+func TestProvisionStoresUpgradeInfoAndUpgradeReusesIt(t *testing.T) {
+	sshServer := newCommandSSHServer(t)
+	server, base, admin := newOptimizationServer(t)
+	credential := createPermissionTestCredential(t, base, admin, sshServer.port, "saved-sudo")
+	host := createPermissionTestHost(t, base, admin)
+	fingerprint := permissionTestFingerprint(t, base, admin, host.ID, credential.ID, sshServer)
+
+	response, body := doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/provision", base, host.ID), map[string]any{
+		"credential_id":     credential.ID,
+		"address":           "127.0.0.1",
+		"fingerprint":       fingerprint,
+		"install_root":      "/opt/orbit-console",
+		"changes_confirmed": true,
+	}, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("provision status = %d: %s", response.StatusCode, body)
+	}
+	nextSSHCommand(t, sshServer)
+
+	var stored shared.Host
+	requestJSON(t, admin, http.MethodGet, fmt.Sprintf("%s/api/hosts/%d", base, host.ID), nil, &stored, nil)
+	if !stored.UpgradeReady {
+		t.Fatal("provision did not mark the host as upgrade ready")
+	}
+	var storedRoot string
+	if err := server.db.QueryRow(`SELECT provision_install_root FROM hosts WHERE id = ?`, host.ID).Scan(&storedRoot); err != nil || storedRoot != "/opt/orbit-console" {
+		t.Fatalf("stored install root = %q, %v", storedRoot, err)
+	}
+
+	response, body = doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/upgrade", base, host.ID), nil, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("upgrade status = %d: %s", response.StatusCode, body)
+	}
+	command := nextSSHCommand(t, sshServer)
+	for _, expected := range []string{
+		`bash "$tmp" --confirm-changes --server`,
+		"--token 'fc_enroll_",
+		"--install-root '/opt/orbit-console'",
+		"--allowed-root '/data/acl test'",
+		"--allowed-root '/srv/acl'",
+	} {
+		if !strings.Contains(command, expected) {
+			t.Fatalf("upgrade command missing %q: %s", expected, command)
+		}
+	}
+	for _, forbidden := range []string{"saved-password", "saved-sudo"} {
+		if strings.Contains(command, forbidden) {
+			t.Fatalf("upgrade command exposed %q: %s", forbidden, command)
+		}
+	}
+	var auditDetail string
+	if err := server.db.QueryRow(`SELECT detail FROM audit_logs WHERE action = 'host.upgrade'`).Scan(&auditDetail); err != nil {
+		t.Fatalf("upgrade was not audited: %v", err)
+	}
+}
+
 func TestInstallAgentScriptConfiguresACL(t *testing.T) {
 	script := string(installAgentScript)
 	for _, expected := range []string{

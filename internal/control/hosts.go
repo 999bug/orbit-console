@@ -15,10 +15,13 @@ func scanHost(scanner rowScanner) (shared.Host, error) {
 	var host shared.Host
 	var roots string
 	var agentTokenHash string
+	var provisionCredentialID int64
+	var provisionInstallRoot string
 	err := scanner.Scan(
 		&host.ID, &host.Name, &host.Description, &roots, &host.Status,
 		&host.LastSeenAt, &host.AgentVersion, &host.OS, &host.Arch, &host.Hostname,
 		&agentTokenHash, &host.CreatedAt, &host.UpdatedAt,
+		&provisionCredentialID, &provisionInstallRoot,
 	)
 	if err != nil {
 		return host, err
@@ -27,6 +30,7 @@ func scanHost(scanner rowScanner) (shared.Host, error) {
 		return host, err
 	}
 	host.AgentEnrolled = agentTokenHash != ""
+	host.UpgradeReady = provisionCredentialID > 0 && provisionInstallRoot != ""
 	if host.AgentEnrolled && time.Since(host.LastSeenAt) > 45*time.Second {
 		host.Status = "offline"
 	} else if host.AgentEnrolled {
@@ -37,7 +41,7 @@ func scanHost(scanner rowScanner) (shared.Host, error) {
 	return host, nil
 }
 
-const hostColumns = `id, name, description, allowed_roots, status, last_seen_at, agent_version, os, arch, hostname, agent_token_hash, created_at, updated_at`
+const hostColumns = `id, name, description, allowed_roots, status, last_seen_at, agent_version, os, arch, hostname, agent_token_hash, created_at, updated_at, provision_credential_id, provision_install_root`
 
 func (s *Server) hostByID(id int64) (shared.Host, error) {
 	return scanHost(s.db.QueryRow(`SELECT `+hostColumns+` FROM hosts WHERE id = ?`, id))

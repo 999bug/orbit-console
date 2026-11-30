@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -124,8 +125,93 @@ func (s *Server) handleProvision(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("agent installation failed: %s", strings.TrimSpace(string(output))))
 		return
 	}
+	s.rememberProvision(hostID, request, installRoot)
 	s.audit(user, r, "host.provision", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": request.Address, "changes_confirmed": "true"})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": string(output), "enrollment_token": token})
+}
+
+func (s *Server) rememberProvision(hostID int64, request sshRequest, installRoot string) {
+	port := request.Port
+	if port <= 0 {
+		port = 22
+	}
+	now := time.Now().UTC()
+	var err error
+	if installRoot == "" {
+		if request.CredentialID > 0 {
+			_, err = s.db.Exec(`UPDATE hosts SET provision_credential_id = ?, provision_address = ?, provision_port = ?, provision_fingerprint = ?, updated_at = ? WHERE id = ?`,
+				request.CredentialID, request.Address, port, request.Fingerprint, now, hostID)
+		} else {
+			_, err = s.db.Exec(`UPDATE hosts SET provision_address = ?, provision_port = ?, provision_fingerprint = ?, updated_at = ? WHERE id = ?`,
+				request.Address, port, request.Fingerprint, now, hostID)
+		}
+	} else {
+		_, err = s.db.Exec(`UPDATE hosts SET provision_credential_id = ?, provision_address = ?, provision_port = ?, provision_fingerprint = ?, provision_install_root = ?, updated_at = ? WHERE id = ?`,
+			request.CredentialID, request.Address, port, request.Fingerprint, installRoot, now, hostID)
+	}
+	if err != nil {
+		log.Printf("remember provision info for host %d: %v", hostID, err)
+	}
+}
+
+func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireAuth(w, r, "admin")
+	if !ok {
+		return
+	}
+	hostID := pathID(r, "id")
+	host, err := s.hostByID(hostID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	var credentialID int64
+	var port int
+	var address, fingerprint, installRoot string
+	err = s.db.QueryRow(`SELECT provision_credential_id, provision_address, provision_port, provision_fingerprint, provision_install_root FROM hosts WHERE id = ?`, hostID).
+		Scan(&credentialID, &address, &port, &fingerprint, &installRoot)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load provision info")
+		return
+	}
+	if credentialID <= 0 || address == "" || installRoot == "" {
+		writeError(w, http.StatusConflict, "host has no saved SSH install info; run a SSH install from the enrollment drawer first")
+		return
+	}
+	roots, err := normalizeRoots(host.AllowedRoots)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "host has invalid allowed roots")
+		return
+	}
+	if err := ensureLinuxRoots(roots); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	request := sshRequest{CredentialID: credentialID, Address: address, Port: port, Fingerprint: fingerprint}
+	if err := s.applySSHCredential(&request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	client, _, err := dialSSH(request, request.Fingerprint)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	defer client.Close()
+	token, err := s.rotateEnrollmentToken(hostID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create enrollment token")
+		return
+	}
+	server := strings.TrimRight(s.cfg.PublicURL, "/")
+	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --install-root %s`, shellQuote(server), shellQuote(token), shellQuote(installRoot)) + allowedRootArgs(roots)
+	output, runErr := runRemoteAgentScript(r.Context(), client, server+"/install-agent.sh", args, request.SudoPassword, 5*time.Minute)
+	if runErr != nil {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("agent upgrade failed: %s", strings.TrimSpace(string(output))))
+		return
+	}
+	s.audit(user, r, "host.upgrade", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": address, "install_root": installRoot})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": string(output)})
 }
 
 func (s *Server) handleRepairPermissions(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +264,7 @@ func (s *Server) handleRepairPermissions(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("permission repair failed: %s", strings.TrimSpace(string(output))))
 		return
 	}
+	s.rememberProvision(hostID, request, "")
 	s.audit(user, r, "host.repair_permissions", "host", fmt.Sprint(hostID), map[string]string{"name": host.Name, "address": request.Address, "changes_confirmed": "true"})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": string(output)})
 }
