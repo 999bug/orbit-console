@@ -19,6 +19,7 @@
 | 管理端 | Node.js 22 LTS+、npm |
 | Windows 一键启动 | Windows PowerShell、Go、Node.js、npm |
 | Linux Agent 目标主机 | Linux、Bash、systemd、`curl` |
+| Windows Agent 目标主机 | Windows 10 及以上、管理员 PowerShell |
 | 目录 ACL | `setfacl`，通常由 `acl` 软件包提供 |
 | Kudu Worker 构建机 | JDK 17+、Maven |
 | Kudu Worker 目标主机 | Java 17+、`curl`、systemd |
@@ -101,24 +102,26 @@ start.bat
 脚本会：
 
 1. 检查 PowerShell、Go、Node.js 和 npm。
-2. 安装前端依赖并构建管理端。
-3. 构建 Windows 控制服务和 Linux Agent。
-4. 将新控制端写入 `.new.exe`，构建成功后再替换正式文件。
+2. 计算源码哈希并与 `bin\.build-stamp` 比较；未变化且产物齐全时跳过构建。
+3. 需要构建时安装前端依赖、构建管理端，并生成 Windows 控制端、Windows Agent 和 Linux Agent。
+4. 新控制端先写入 `.new.exe`，构建成功后再替换正式文件。
 5. 仅停止从同一项目目录启动的旧版 Orbit Console 进程。
 6. 启动最新版本。
 
-构建失败时，正在运行的旧服务不会被停止。可选 Worker 不包含在一键启动中。
+构建失败时，正在运行的旧服务不会被停止。强制重建可停止控制端后执行 `powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1 -Force`。可选 Worker 不包含在一键启动中。
+
+Windows 目标主机的接入与运维见 [Windows 使用说明](windows.md)。
 
 ### Linux 启动
 
-先完成构建，再执行：
+执行：
 
 ```bash
 chmod +x start.sh
 ./start.sh
 ```
 
-`start.sh` 不会自动构建或重启已有进程。
+`start.sh` 在 Go 与 npm 可用时调用 `scripts/build-all.sh --startup` 做同样的哈希检查，源码变化才重新构建；否则直接用现有二进制启动。它不会重启已在运行的进程，远程接入仍使用 `./start.sh --lan <IP>`。
 
 ### 直接运行控制服务
 

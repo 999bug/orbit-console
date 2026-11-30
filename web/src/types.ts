@@ -205,6 +205,7 @@ export interface InstallCommand {
   server: string;
   token: string;
   command: string;
+  windows_command?: string;
 }
 
 export interface ProvisionInput extends SSHConnection {

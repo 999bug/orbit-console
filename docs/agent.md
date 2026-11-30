@@ -1,6 +1,6 @@
 # Agent 使用
 
-本文介绍如何注册 Linux 主机、安装 Agent、配置目录权限，以及使用文件操作和变更任务。
+本文介绍如何注册 Linux / Windows（Win10+）主机、安装 Agent、配置目录权限，以及使用文件操作和变更任务。
 
 - [前置条件](#前置条件)
 - [添加主机](#添加主机)
@@ -8,6 +8,7 @@
 - [目标机变更范围](#目标机变更范围)
 - [目录 ACL](#目录-acl)
 - [手动安装](#手动安装)
+- [Windows 目标主机（Win10+）](#windows-目标主机win10)
 - [文件操作](#文件操作)
 - [变更任务](#变更任务)
 - [服务运维](#服务运维)
@@ -47,7 +48,7 @@ sudo dnf install -y acl
 4. 填写主机名称、SSH 地址和允许根目录。
 5. 提交后进入主机的“注册 / 安装”。
 
-允许根目录必须是目标主机上已存在的绝对 Linux 路径，不能使用 `/`。Agent 会解析符号链接，并把解析后的目录作为实际访问边界。
+允许根目录必须是目标主机上已存在的绝对路径：Linux 使用 `/srv/data` 形式且不能是 `/`，Windows（Win10+）使用 `D:\data` 形式且不能是盘符根目录 `D:\`。Agent 会解析符号链接，并把解析后的目录作为实际访问边界。
 
 创建主机记录时，后端会生成初始注册令牌；手动安装命令和安装操作仍需经过目标机变更确认。
 
@@ -142,6 +143,30 @@ sudo bash /tmp/orbit-console-install-agent.sh \
   --permissions-only \
   --allowed-root /srv/orbit-data
 ```
+
+## Windows 目标主机（Win10+）
+
+Windows 目标主机不使用 SSH、systemd 和 ACL：
+
+1. 添加主机时允许根目录填写已存在的绝对路径，例如 `D:\data`。
+2. 在主机详情的“注册 / 安装 → 令牌与手动安装”中切换到“Windows 10+ / 管理员 PowerShell”，复制命令。
+3. 在目标机上以管理员身份打开 PowerShell，执行该命令。
+
+安装脚本 `install_agent.ps1` 会：
+
+- 校验 Windows 10+ 版本和管理员权限。
+- 从控制服务下载 `orbit-console-agent-windows-amd64.exe` 到 `%ProgramData%\orbit-console-agent\bin`。
+- 写入 `start-agent.cmd`，注册 `OrbitConsoleAgent` 计划任务，以 SYSTEM 身份开机启动。
+- 将 Agent 日志写入 `%ProgramData%\orbit-console-agent\agent.log`。
+
+限制与运维：
+
+- Agent 以 SYSTEM 运行，本身拥有本机完整文件权限，因此安装时不修改目录 ACL；只应把确实需要管理的目录加入允许根目录。
+- 控制台的 SSH 一键安装与“修复目录权限”仅适用于 Linux；Windows 主机只显示手动安装入口。
+- 文件页会自动使用 Windows 反斜杠路径（如 `D:\data\logs`）展示和导航。
+- 手动启动或排查：`schtasks /Run /TN OrbitConsoleAgent`、`Get-Content "$env:ProgramData\orbit-console-agent\agent.log" -Tail 50`。
+
+完整的 Windows 启动、增量构建、升级、卸载与故障排查见 [Windows 使用说明](windows.md)。
 
 ## 文件操作
 

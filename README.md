@@ -5,9 +5,9 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
 
-> 面向 Linux 主机的受控文件变更控制台。
+> 面向 Linux 与 Windows（Win10+）主机的受控文件变更控制台。
 
-Orbit Console 使用 Go 控制服务、Linux Agent、React 管理端和 SQLite，集中管理主机、允许根目录、文件操作、变更任务、执行记录与审计日志。Agent 只执行白名单文件命令和预定义任务，不提供任意 Shell 命令通道。
+Orbit Console 使用 Go 控制服务、Agent（Linux / Windows 10+）、React 管理端和 SQLite，集中管理主机、允许根目录、文件操作、变更任务、执行记录与审计日志。Agent 只执行白名单文件命令和预定义任务，不提供任意 Shell 命令通道。
 
 当前项目处于 0.x 阶段，API 与数据结构仍可能调整。
 
@@ -27,7 +27,7 @@ Orbit Console 使用 Go 控制服务、Linux Agent、React 管理端和 SQLite�
 flowchart LR
     U["管理员浏览器"] -->|"管理 API"| C["Go 控制服务"]
     C --> D[("SQLite")]
-    C -->|"SSH 安装 / ACL"| A["Linux Agent"]
+    C -->|"SSH 安装 / ACL"| A["Linux / Windows Agent"]
     A -->|"注册 / 心跳 / 命令 / 结果"| C
     C -->|"可选 JAR 分发"| W["Kudu Worker"]
     W -->|"注册 / 心跳 / 作业"| C
@@ -42,7 +42,7 @@ flowchart LR
 - Go 1.24+
 - Node.js 22 LTS+ 与 npm
 - 可选 Worker：JDK 17+ 与 Maven
-- Agent 目标主机：Linux、systemd、`curl`；安装或修复 ACL 必须具备 `setfacl`，否则安装失败
+- Agent 目标主机：Linux（systemd、`curl`，安装或修复 ACL 必须具备 `setfacl`）或 Windows 10 及以上
 
 完整部署要求见 [部署文档](docs/deployment.md#环境要求)。
 
@@ -54,7 +54,7 @@ cd orbit-console
 start.bat
 ```
 
-`start.bat` 会自动安装前端依赖、构建管理端、Windows 控制服务和 Linux Agent，并停止从同一项目目录启动的旧版 Windows 控制服务。构建失败时不会停止正在运行的旧版本。
+`start.bat` 会先对源码做哈希检查：未变化且产物齐全时跳过构建，变化时才安装前端依赖、构建管理端、Windows 控制服务和 Linux / Windows Agent。构建成功后再停止并替换从同一项目目录启动的旧版控制服务；构建失败时不会停止正在运行的旧版本。需要强制重建时先停止控制端，再执行 `powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1 -Force`。
 
 远程 Linux 主机安装 Agent 时，必须使用目标主机可达的控制机地址：
 
@@ -63,6 +63,8 @@ start.bat --lan 192.168.1.10
 ```
 
 将 `192.168.1.10` 替换为 **Windows 控制机**的 IP 或域名，并确保防火墙允许目标主机访问 8080 端口。不要填写 Linux 目标机自己的 IP。
+
+Windows 10 及以上目标主机不支持 SSH 一键安装：在主机详情的“注册 / 安装 → 令牌与手动安装”中切换到 Windows，复制命令并在目标机的管理员 PowerShell 中执行即可。脚本会注册 `OrbitConsoleAgent` 计划任务并以 SYSTEM 身份开机运行。启动、安装、升级、卸载与排查步骤见 [Windows 使用说明](docs/windows.md)。
 
 ### Linux
 
@@ -74,7 +76,7 @@ chmod +x start.sh
 ./start.sh
 ```
 
-`start.sh` 只负责启动，不会自动构建或重启已有进程。
+`start.sh` 在 Go 与 npm 可用时会调用 `scripts/build-all.sh --startup` 做同样的哈希检查，源码变化才重新构建，否则直接使用现有二进制；它不会重启已在运行的进程。
 
 ### 首次登录
 
@@ -103,6 +105,7 @@ Agent 安装、ACL 修复和文件任务的完整说明见 [Agent 使用文档](
 | --- | --- |
 | [部署](docs/deployment.md) | 构建、启动、配置、LAN 模式、systemd 与 HTTPS |
 | [Agent 使用](docs/agent.md) | 主机注册、安装、ACL、文件操作与变更任务 |
+| [Windows 使用](docs/windows.md) | 控制端启动、增量构建、Windows Agent 安装与计划任务运维 |
 | [Kudu Worker](docs/worker.md) | Worker 构建、部署、注册与服务排查 |
 | [架构说明](docs/architecture.md) | 组件职责、协议流程、数据存储与安全模型 |
 | [故障排查](docs/troubleshooting.md) | 安装、权限、离线、Worker 等常见问题 |
@@ -141,7 +144,7 @@ npm install
 npm run dev
 ```
 
-前端开发服务器默认位于 `http://127.0.0.1:5173`，会将 `/api` 和 `/install-agent.sh` 代理到 `http://localhost:8080`。
+前端开发服务器默认位于 `http://127.0.0.1:5173`，会将 `/api`、`/install-agent.sh` 和 `/install-agent.ps1` 代理到 `http://localhost:8080`。
 
 ## 安全说明
 

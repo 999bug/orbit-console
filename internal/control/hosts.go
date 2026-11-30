@@ -289,7 +289,9 @@ func (s *Server) handleInstallCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	server := strings.TrimRight(s.cfg.PublicURL, "/")
 	command := fmt.Sprintf("curl -fsSL %s/install-agent.sh | sudo bash -s -- --confirm-changes --server %s --token %s", shellQuote(server+"/install-agent.sh"), shellQuote(server), shellQuote(token)) + allowedRootArgs(roots)
-	writeJSON(w, http.StatusOK, map[string]string{"server": server, "token": token, "command": command})
+	windowsCommand := fmt.Sprintf(`powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing -Uri %s))) -ConfirmChanges -Server %s -Token %s%s"`,
+		powershellQuote(server+"/install-agent.ps1"), powershellQuote(server), powershellQuote(token), windowsRootArgs(roots))
+	writeJSON(w, http.StatusOK, map[string]string{"server": server, "token": token, "command": command, "windows_command": windowsCommand})
 }
 
 func normalizeRoots(roots []string) ([]string, error) {
@@ -303,16 +305,27 @@ func normalizeRoots(roots []string) ([]string, error) {
 		if root == "" {
 			continue
 		}
-		if !strings.HasPrefix(root, "/") {
-			return nil, fmt.Errorf("allowed roots must be absolute Linux paths")
+		if strings.ContainsAny(root, "\r\n") {
+			return nil, fmt.Errorf("allowed roots must not contain line breaks")
 		}
-		root = path.Clean(root)
-		if root == "/" {
-			return nil, fmt.Errorf("using the filesystem root is not allowed")
+		var normalized string
+		if strings.HasPrefix(root, "/") {
+			normalized = path.Clean(root)
+			if normalized == "/" {
+				return nil, fmt.Errorf("using the filesystem root is not allowed")
+			}
+		} else if isWindowsRoot(root) {
+			var err error
+			normalized, err = cleanWindowsRoot(root)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			return nil, fmt.Errorf("allowed roots must be absolute Linux (/data) or Windows (D:\\data) paths")
 		}
-		if !seen[root] {
-			seen[root] = true
-			result = append(result, root)
+		if !seen[normalized] {
+			seen[normalized] = true
+			result = append(result, normalized)
 		}
 	}
 	if len(result) == 0 {
@@ -321,6 +334,54 @@ func normalizeRoots(roots []string) ([]string, error) {
 	return result, nil
 }
 
+func isWindowsRoot(root string) bool {
+	return len(root) >= 3 && isASCIILetter(root[0]) && root[1] == ':' && (root[2] == '\\' || root[2] == '/')
+}
+
+func isASCIILetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// cleanWindowsRoot normalizes a drive-letter path to backslash form and
+// rejects drive roots such as "D:\" or paths escaping the drive via "..".
+func cleanWindowsRoot(root string) (string, error) {
+	parts := strings.Split(strings.ReplaceAll(root, "/", "\\"), "\\")
+	drive := strings.ToUpper(parts[0])
+	stack := make([]string, 0, len(parts))
+	for _, part := range parts[1:] {
+		switch part {
+		case "", ".":
+		case "..":
+			if len(stack) == 0 {
+				return "", fmt.Errorf("allowed root %q escapes the drive", root)
+			}
+			stack = stack[:len(stack)-1]
+		default:
+			stack = append(stack, part)
+		}
+	}
+	if len(stack) == 0 {
+		return "", fmt.Errorf("using a drive root is not allowed: %q", root)
+	}
+	return drive + "\\" + strings.Join(stack, "\\"), nil
+}
+
+func isWindowsRootPath(root string) bool {
+	return isWindowsRoot(strings.TrimSpace(root))
+}
+
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+}
+
+func powershellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
+func windowsRootArgs(roots []string) string {
+	quoted := make([]string, 0, len(roots))
+	for _, root := range roots {
+		quoted = append(quoted, powershellQuote(root))
+	}
+	return " -AllowedRoot @(" + strings.Join(quoted, ",") + ")"
 }

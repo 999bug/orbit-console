@@ -81,16 +81,35 @@ export function triggerLabel(trigger: string): string {
   return labels[trigger] ?? trigger;
 }
 
+export function isWindowsPath(path: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\');
+}
+
 export function joinPath(base: string, name: string): string {
-  if (!name) return base || '/';
-  return `${base === '/' ? '' : base.replace(/\/$/, '')}/${name.replace(/^\/+/, '')}`;
+  const separator = isWindowsPath(base) ? '\\' : '/';
+  const trimmedName = name.replace(/^[\\/]+/, '').replace(/[\\/]+/g, separator);
+  if (!trimmedName) return base || separator;
+  if (!base) return trimmedName;
+  if (separator === '/') {
+    return `${base === '/' ? '' : base.replace(/\/+$/, '')}/${trimmedName}`;
+  }
+  const trimmedBase = base.replace(/\\+$/, '');
+  return `${trimmedBase}\\${trimmedName}`;
 }
 
 export function parentPath(path: string): string {
-  if (!path || path === '/') return '/';
-  const normalized = path.replace(/\/+$/, '');
-  const index = normalized.lastIndexOf('/');
-  return index <= 0 ? '/' : normalized.slice(0, index);
+  if (!path) return '/';
+  const separator = isWindowsPath(path) ? '\\' : '/';
+  const normalized = path.replace(/[\\/]+$/, '');
+  if (separator === '/') {
+    const index = normalized.lastIndexOf('/');
+    return index <= 0 ? '/' : normalized.slice(0, index);
+  }
+  if (/^[A-Za-z]:$/.test(normalized)) return `${normalized}\\`;
+  const index = normalized.lastIndexOf('\\');
+  if (index <= 0) return '\\';
+  if (/^[A-Za-z]:$/.test(normalized.slice(0, index))) return normalized.slice(0, index + 1);
+  return normalized.slice(0, index);
 }
 
 export function actionLabel(action: string): string {

@@ -23,6 +23,21 @@ func TestNormalizeRoots(t *testing.T) {
 	}
 }
 
+func TestNormalizeWindowsRoots(t *testing.T) {
+	roots, err := normalizeRoots([]string{`D:\data`, `d:/data/`, `E:\srv\backup`, `d:\data\logs\..`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(roots, []string{`D:\data`, `E:\srv\backup`}) {
+		t.Fatalf("unexpected roots: %v", roots)
+	}
+	for _, invalid := range [][]string{{`C:\`}, {`C:`}, {`C:\..\data`}, {`relative\path`}} {
+		if _, err := normalizeRoots(invalid); err == nil {
+			t.Fatalf("expected error for %v", invalid)
+		}
+	}
+}
+
 func TestValidateCluster(t *testing.T) {
 	cluster := shared.Cluster{Name: " kudu-local ", Type: " KUDU ", Config: map[string]any{"masters": " 127.0.0.1:7051 "}, Enabled: true}
 	if err := validateCluster(&cluster); err != nil {

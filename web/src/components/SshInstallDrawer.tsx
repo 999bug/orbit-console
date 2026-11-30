@@ -1,8 +1,9 @@
 import { CheckCircleTwoTone, CopyOutlined, SafetyCertificateOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Descriptions, Drawer, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Checkbox, Descriptions, Drawer, Form, Input, Select, Space, Tabs, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { copyText } from '@/lib/clipboard';
+import { isWindowsPath } from '@/lib/format';
 import { App } from 'antd';
 import type { QuickAddInstallDraft } from '@/components/QuickAddHostModal';
 import type { Host, InstallCommand, PermissionRepairInput, ProvisionInput, SSHCredential, SSHConnection, SSHTestResult } from '@/types';
@@ -23,6 +24,10 @@ function shellQuote(value: string): string {
   return "'" + value.replace(/'/g, "'\"'\"'") + "'";
 }
 
+function psQuote(value: string): string {
+  return "'" + value.replace(/'/g, "''") + "'";
+}
+
 export function SshInstallDrawer(props: SshInstallDrawerProps) {
   if (!props.host) return null;
   return <SshInstallContent key={`${props.host.id}-${props.draft?.credentialId ?? 'manual'}`} {...props} host={props.host} />;
@@ -40,7 +45,9 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
   const [installInfo, setInstallInfo] = useState<InstallCommand>();
   const [installLoading, setInstallLoading] = useState(false);
   const [installError, setInstallError] = useState<string>();
-  const [activeTab, setActiveTab] = useState<'manual' | 'ssh'>('ssh');
+  const windowsHost = host.os === 'windows' || host.allowed_roots.some(isWindowsPath);
+  const [activeTab, setActiveTab] = useState<'manual' | 'ssh'>(windowsHost ? 'manual' : 'ssh');
+  const [manualOS, setManualOS] = useState<'linux' | 'windows'>(windowsHost ? 'windows' : 'linux');
   const [credentials, setCredentials] = useState<SSHCredential[]>([]);
   const [credentialsLoading, setCredentialsLoading] = useState(false);
   const [credentialsError, setCredentialsError] = useState<string>();
@@ -82,9 +89,10 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
     setInstallChangesConfirmed(false);
     setRepairChangesConfirmed(false);
     setInstallInfo(undefined);
-    setActiveTab('ssh');
+    setActiveTab(windowsHost ? 'manual' : 'ssh');
+    setManualOS(windowsHost ? 'windows' : 'linux');
     form.resetFields();
-  }, [host.id, draft, form]);
+  }, [host.id, windowsHost, draft, form]);
 
   useEffect(() => {
     if (activeTab === 'manual' && installChangesConfirmed && !installInfo) void loadInstallCommand();
@@ -116,6 +124,10 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
   const allowedRootArgs = host.allowed_roots.map((root) => ` --allowed-root ${shellQuote(root)}`).join('');
   const installCommand = token
     ? `curl -fsSL ${shellQuote(`${normalizedServer}/install-agent.sh`)} | sudo bash -s -- --confirm-changes --server ${shellQuote(normalizedServer)} --token ${shellQuote(token)}${allowedRootArgs}`
+    : '';
+  const windowsRootArgs = host.allowed_roots.length ? ` -AllowedRoot @(${host.allowed_roots.map(psQuote).join(',')})` : '';
+  const windowsCommand = token
+    ? `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing -Uri ${psQuote(`${normalizedServer}/install-agent.ps1`)}))) -ConfirmChanges -Server ${psQuote(normalizedServer)} -Token ${psQuote(token)}${windowsRootArgs}"`
     : '';
 
   const testConnection = async () => {
@@ -396,13 +408,19 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
         type="warning"
         showIcon
         message="手动安装也会修改目标机"
-        description={
+        description={manualOS === 'windows' ? (
+          <div>
+            <div>安装目录为 <Typography.Text code>%ProgramData%\orbit-console-agent</Typography.Text>，并注册计划任务 <Typography.Text code>OrbitConsoleAgent</Typography.Text>，以 SYSTEM 身份开机启动。</div>
+            <div>Agent 以 SYSTEM 运行，无需修改目录 ACL。允许目录：<Typography.Text code>{host.allowed_roots.join('、')}</Typography.Text></div>
+            <div>仅支持 Windows 10 及以上，需要在管理员 PowerShell 中执行。</div>
+          </div>
+        ) : (
           <div>
             <div>命令会创建 orbit-console 系统用户和目录，对允许目录递归添加 ACL，并安装、启用 systemd 服务。</div>
             <div>允许目录：<Typography.Text code>{host.allowed_roots.join('、')}</Typography.Text></div>
             <div>默认安装目录：<Typography.Text code>/usr/local/bin/orbit-console-agent</Typography.Text></div>
           </div>
-        }
+        )}
       />
       <Checkbox
         checked={installChangesConfirmed}
@@ -445,18 +463,44 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
               />
             </Form.Item>
           </Form>
-          <div>
-            <Typography.Text strong>手动安装命令</Typography.Text>
-            <Input.TextArea className="mono command-box section-gap-small" value={installCommand} readOnly autoSize={{ minRows: 3, maxRows: 6 }} />
-            <Space>
-              <Button icon={<CopyOutlined />} onClick={() => void copyText(installCommand).then(() => message.success('安装命令已复制')).catch((reason: Error) => message.error(reason.message))}>复制命令</Button>
-              <Button loading={installLoading} onClick={() => void loadInstallCommand()}>刷新令牌</Button>
-              <Tag>Linux / sudo</Tag>
-            </Space>
-            <Typography.Paragraph type="secondary" className="form-tip">
-              默认从控制服务的 /install-agent.sh 获取安装脚本，并通过一次性 enrollment_token 注册。部署路径不同时，请按实际安装入口调整命令。
-            </Typography.Paragraph>
-          </div>
+          <Tabs
+            size="small"
+            activeKey={manualOS}
+            onChange={(key) => setManualOS(key === 'windows' ? 'windows' : 'linux')}
+            items={[
+              {
+                key: 'linux',
+                label: 'Linux / sudo',
+                children: (
+                  <div>
+                    <Input.TextArea className="mono command-box section-gap-small" value={installCommand} readOnly autoSize={{ minRows: 3, maxRows: 6 }} />
+                    <Space>
+                      <Button icon={<CopyOutlined />} onClick={() => void copyText(installCommand).then(() => message.success('安装命令已复制')).catch((reason: Error) => message.error(reason.message))}>复制命令</Button>
+                      <Button loading={installLoading} onClick={() => void loadInstallCommand()}>刷新令牌</Button>
+                    </Space>
+                    <Typography.Paragraph type="secondary" className="form-tip">
+                      默认从控制服务的 /install-agent.sh 获取安装脚本，并通过一次性 enrollment_token 注册。部署路径不同时，请按实际安装入口调整命令。
+                    </Typography.Paragraph>
+                  </div>
+                ),
+              },
+              {
+                key: 'windows',
+                label: 'Windows 10+ / 管理员 PowerShell',
+                children: (
+                  <div>
+                    <Input.TextArea className="mono command-box section-gap-small" value={windowsCommand} readOnly autoSize={{ minRows: 4, maxRows: 8 }} />
+                    <Space>
+                      <Button icon={<CopyOutlined />} onClick={() => void copyText(windowsCommand).then(() => message.success('安装命令已复制')).catch((reason: Error) => message.error(reason.message))}>复制命令</Button>
+                    </Space>
+                    <Typography.Paragraph type="secondary" className="form-tip">
+                      在管理员 PowerShell 中执行。脚本从控制服务的 /install-agent.ps1 下载安装器，校验系统版本与允许目录后注册计划任务 OrbitConsoleAgent；日志写入 %ProgramData%\orbit-console-agent\agent.log。
+                    </Typography.Paragraph>
+                  </div>
+                ),
+              },
+            ]}
+          />
         </>
       )}
     </Space>
@@ -471,7 +515,7 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
     >
       <Tabs activeKey={activeTab} onChange={(key) => setActiveTab(key === 'manual' ? 'manual' : 'ssh')} items={[
         { key: 'manual', label: '令牌与手动安装', children: manualTab, forceRender: true },
-        { key: 'ssh', label: 'SSH 测试与安装', children: connectionTab, forceRender: true },
+        ...(windowsHost ? [] : [{ key: 'ssh', label: 'SSH 测试与安装', children: connectionTab, forceRender: true }]),
       ]} />
     </Drawer>
   );

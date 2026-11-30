@@ -58,13 +58,13 @@ function HostForm({ host, onClose, onSubmit }: Omit<HostFormModalProps, 'open'>)
         name="allowed_roots"
         label="允许访问的根目录"
         rules={[{ required: true, message: '请至少配置一个根目录' }]}
-        extra="Agent 只能访问这些绝对路径内的文件；输入后按回车添加。"
+        extra="Agent 只能访问这些绝对路径内的文件；Linux 填 /srv/data，Windows（Win10+）填 D:\data。输入后按回车添加。"
       >
         <Select
           mode="tags"
           tokenSeparators={[',']}
-          placeholder="/srv/data"
-          options={['/srv/data', '/srv', '/opt', '/var/lib', '/data'].map((value) => ({ value }))}
+          placeholder="/srv/data 或 D:\data"
+          options={['/srv/data', '/srv', '/opt', '/var/lib', '/data', 'D:\\data', 'E:\\backup'].map((value) => ({ value }))}
         />
       </Form.Item>
       <Alert

@@ -225,6 +225,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/agent/artifacts", s.handleAgentArtifactUpload)
 	mux.HandleFunc("GET /api/agent/download/{token}", s.handleAgentDownload)
 	mux.HandleFunc("GET /install-agent.sh", s.handleInstallScript)
+	mux.HandleFunc("GET /install-agent.ps1", s.handleInstallAgentPs1)
 	mux.HandleFunc("GET /install-worker.sh", s.handleWorkerInstallScript)
 	mux.HandleFunc("/", s.handleSPA)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

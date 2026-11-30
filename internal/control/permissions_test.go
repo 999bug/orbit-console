@@ -42,6 +42,29 @@ func TestInstallCommandIncludesAllowedRoots(t *testing.T) {
 	}
 }
 
+func TestInstallCommandIncludesWindowsRoots(t *testing.T) {
+	_, base, admin := newOptimizationServer(t)
+	var host shared.Host
+	requestJSON(t, admin, http.MethodPost, base+"/api/hosts", map[string]any{
+		"name":          "windows-host",
+		"allowed_roots": []string{`D:\data`, `E:/backup`},
+	}, &host, nil)
+
+	var install struct {
+		WindowsCommand string `json:"windows_command"`
+	}
+	requestJSON(t, admin, http.MethodGet, fmt.Sprintf("%s/api/hosts/%d/install-command?changes_confirmed=true", base, host.ID), nil, &install, nil)
+	for _, expected := range []string{
+		"install-agent.ps1",
+		"-ConfirmChanges",
+		`-AllowedRoot @('D:\data','E:\backup')`,
+	} {
+		if !strings.Contains(install.WindowsCommand, expected) {
+			t.Fatalf("windows install command missing %q: %s", expected, install.WindowsCommand)
+		}
+	}
+}
+
 func TestInstallCommandRequiresChangeConfirmation(t *testing.T) {
 	_, base, admin := newOptimizationServer(t)
 	var host shared.Host

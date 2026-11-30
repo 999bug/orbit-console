@@ -11,7 +11,7 @@ import { Alert, App, Breadcrumb, Button, Input, Modal, Space, Table, Tooltip, Ty
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
-import { formatBytes, formatDateTime, joinPath } from '@/lib/format';
+import { formatBytes, formatDateTime, isWindowsPath, joinPath } from '@/lib/format';
 import type { FileEntry, FileListResult } from '@/types';
 import { PageState } from './PageState';
 import { FileEditorModal } from './FileEditorModal';
@@ -140,8 +140,10 @@ export function FileManager({ hostId, online = false, allowedRoots = [] }: FileM
       .catch((reason: Error) => message.error(reason.message));
   };
 
-  const relativePath = root === '/' ? path : path === root ? '' : path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
-  const segments = relativePath.split('/').filter(Boolean);
+  const separator = isWindowsPath(path) ? '\\' : '/';
+  const rootPrefix = root.replace(/[\\/]+$/, '');
+  const relativePath = path === root ? '' : path.startsWith(`${rootPrefix}${separator}`) ? path.slice(rootPrefix.length + 1) : path;
+  const segments = relativePath.split(/[\\/]+/).filter(Boolean);
   const columns: ColumnsType<FileEntry> = [
     {
       title: '名称',
@@ -198,7 +200,7 @@ export function FileManager({ hostId, online = false, allowedRoots = [] }: FileM
                 <button
                   type="button"
                   className="breadcrumb-button"
-                  onClick={() => setPath(joinPath(root, segments.slice(0, index + 1).join('/')))}
+                  onClick={() => setPath(joinPath(root, segments.slice(0, index + 1).join(separator)))}
                 >
                   {segment}
                 </button>

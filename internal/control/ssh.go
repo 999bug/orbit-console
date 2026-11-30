@@ -103,6 +103,10 @@ func (s *Server) handleProvision(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "host has invalid allowed roots")
 		return
 	}
+	if err := ensureLinuxRoots(roots); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	token, err := s.rotateEnrollmentToken(hostID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create enrollment token")
@@ -157,6 +161,10 @@ func (s *Server) handleRepairPermissions(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "host has invalid allowed roots")
 		return
 	}
+	if err := ensureLinuxRoots(roots); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	client, _, err := dialSSH(request, request.Fingerprint)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -181,6 +189,15 @@ func allowedRootArgs(roots []string) string {
 		args.WriteString(shellQuote(root))
 	}
 	return args.String()
+}
+
+func ensureLinuxRoots(roots []string) error {
+	for _, root := range roots {
+		if isWindowsRootPath(root) {
+			return fmt.Errorf("SSH installation supports Linux targets only; use the Windows install command instead")
+		}
+	}
+	return nil
 }
 
 func runRemoteAgentScript(parent context.Context, client *ssh.Client, scriptURL, args, sudoPassword string, timeout time.Duration) ([]byte, error) {

@@ -31,25 +31,31 @@ if errorlevel 1 goto missing_node
 where npm >nul 2>nul
 if errorlevel 1 goto missing_npm
 
-echo [Orbit Console] Installing frontend dependencies and building the latest version...
+rem PowerShell 7 puts its own module paths here; Windows PowerShell 5.1 then
+rem fails to autoload built-in cmdlets such as Get-FileHash and Stop-Process.
+set "PSModulePath="
+
+echo [Orbit Console] Checking source changes and rebuilding when needed...
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%CD%\scripts\build-all.ps1" -Startup
 if errorlevel 1 goto build_failed
-if not exist "%NEW_CONTROL_BIN%" goto build_failed
+if not exist "%CONTROL_BIN%" goto build_failed
 
 set "ORBITCONSOLE_CONTROL_BIN=%CONTROL_BIN%"
 powershell.exe -NoLogo -NoProfile -Command "$ErrorActionPreference = 'Stop'; $target = $env:ORBITCONSOLE_CONTROL_BIN; Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'orbit-console-control-windows-amd64.exe' -and $_.ExecutablePath -eq $target } | ForEach-Object { Write-Host ('[Orbit Console] Stopping previous service (PID ' + $_.ProcessId + ')...'); $processId = $_.ProcessId; Stop-Process -Id $processId -Force; Wait-Process -Id $processId -Timeout 10 -ErrorAction SilentlyContinue }"
 if errorlevel 1 goto restart_failed
 
-move /y "%NEW_CONTROL_BIN%" "%CONTROL_BIN%" >nul
-if errorlevel 1 (
-  echo [Orbit Console] Could not replace the control binary; starting the newly built copy directly.
-  set "CONTROL_BIN=%NEW_CONTROL_BIN%"
+if exist "%NEW_CONTROL_BIN%" (
+  move /y "%NEW_CONTROL_BIN%" "%CONTROL_BIN%" >nul
+  if errorlevel 1 (
+    echo [Orbit Console] Could not replace the control binary; starting the newly built copy directly.
+    set "CONTROL_BIN=%NEW_CONTROL_BIN%"
+  )
 )
 
 if not exist "%ORBITCONSOLE_DATA_DIR%" mkdir "%ORBITCONSOLE_DATA_DIR%"
 if not exist "%ORBITCONSOLE_AGENT_BIN_DIR%" mkdir "%ORBITCONSOLE_AGENT_BIN_DIR%"
 
-echo [Orbit Console] Build complete.
+echo [Orbit Console] Build check complete.
 echo [Orbit Console] Starting at %ORBITCONSOLE_PUBLIC_URL%
 echo [Orbit Console] Remote Agents must be able to reach this URL; 127.0.0.1 and localhost only work on this machine.
 echo [Orbit Console] Press Ctrl+C to stop.

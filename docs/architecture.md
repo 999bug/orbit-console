@@ -17,9 +17,9 @@
 | --- | --- | --- |
 | 管理端 | React、TypeScript、Vite、Ant Design | 主机、凭据、文件、任务、审计与 Worker 管理界面 |
 | 控制服务 | Go、SQLite | 认证、API、SSH 安装、命令队列、任务与作业调度、审计 |
-| Linux Agent | Go | 注册、心跳、文件命令、任务执行、结果上报 |
+| Agent（Linux / Windows 10+） | Go | 注册、心跳、文件命令、任务执行、结果上报 |
 | Kudu Worker | Java、Spring Boot | Kudu 集群与表操作 |
-| 安装脚本 | Bash | 通过 SSH 在目标机安装服务、配置 ACL 与 systemd |
+| 安装脚本 | Bash / PowerShell | 在目标机安装 Agent，配置 ACL 与 systemd 或计划任务 |
 
 管理端构建产物嵌入 Go 控制服务，生产环境通常只运行一个控制服务进程。开发环境可单独运行 Vite，并由 Vite 代理 `/api` 和安装脚本。
 
@@ -28,6 +28,7 @@
 1. 管理员创建主机记录，控制服务生成 24 小时有效的一次性注册令牌，数据库中只保存令牌哈希。
 2. 管理员通过 SSH 测试连接并核对主机指纹。
 3. 确认目标机变更后，控制服务通过 SSH 执行安装脚本。
+4. Windows 10+ 目标主机没有 SSH 流程：管理员复制控制台生成的 PowerShell 命令，在目标机管理员终端执行，注册 SYSTEM 计划任务。
 4. 安装脚本从 `public-url` 下载 Agent 二进制并配置 systemd 服务。
 5. Agent 使用注册令牌调用 `/api/agent/enroll`，注册成功后获得长期 Agent 令牌。
 6. Agent 使用长期令牌执行心跳、长轮询命令和结果上报。

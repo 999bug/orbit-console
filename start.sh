@@ -3,6 +3,13 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
+if command -v go >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+  echo "[Orbit Console] Checking source changes and rebuilding when needed..."
+  bash scripts/build-all.sh --startup
+else
+  echo "[Orbit Console] Go or npm not found; skipping build check and using existing binaries." >&2
+fi
+
 case "$(uname -m)" in
   x86_64|amd64) arch="amd64" ;;
   aarch64|arm64) arch="arm64" ;;

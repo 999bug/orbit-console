@@ -258,12 +258,30 @@ func (s *Server) handleAgentDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid or expired enrollment token")
 		return
 	}
+	targetOS := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("os")))
+	if targetOS == "" {
+		targetOS = "linux"
+	}
+	if targetOS != "linux" && targetOS != "windows" {
+		writeError(w, http.StatusBadRequest, "unsupported operating system")
+		return
+	}
 	arch := strings.TrimSpace(r.URL.Query().Get("arch"))
 	if arch != "amd64" && arch != "arm64" {
 		writeError(w, http.StatusBadRequest, "unsupported architecture")
 		return
 	}
-	binaryPath := filepath.Join(s.cfg.AgentBinDir, "orbit-console-agent-linux-"+arch)
+	if targetOS == "windows" && arch != "amd64" {
+		writeError(w, http.StatusBadRequest, "unsupported architecture for Windows")
+		return
+	}
+	filename := "orbit-console-agent-" + targetOS + "-" + arch
+	dispositionName := "orbit-console-agent"
+	if targetOS == "windows" {
+		filename += ".exe"
+		dispositionName = "orbit-console-agent.exe"
+	}
+	binaryPath := filepath.Join(s.cfg.AgentBinDir, filename)
 	file, err := os.Open(binaryPath)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "agent binary is not available on the control server")
@@ -277,7 +295,7 @@ func (s *Server) handleAgentDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", fmt.Sprint(info.Size()))
-	w.Header().Set("Content-Disposition", `attachment; filename="orbit-console-agent"`)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", dispositionName))
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, file)
 }

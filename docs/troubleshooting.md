@@ -78,7 +78,11 @@ curl -I http://192.168.1.10:8080/install-agent.sh
 - npm 可用
 - 当前目录是项目根目录
 
-`start.bat` 在构建成功后才停止旧服务。构建失败时，正在运行的旧版控制服务会继续运行。
+`start.bat` 在构建成功后才停止旧服务。构建失败时，正在运行的旧版控制服务会继续运行。若提示控制端可执行文件被占用，先停止运行中的控制端，再用 `powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1 -Force` 强制重建。
+
+## Windows Agent 安装与离线
+
+Windows 10+ Agent 的安装报错、计划任务状态、日志位置与卸载方式见 [Windows 使用说明](windows.md)。
 
 ## Agent 无法下载二进制
 
@@ -188,7 +192,7 @@ journalctl -u orbit-console-worker@<ID> -n 100 --no-pager
 
 ## 重复运行启动脚本
 
-- `start.bat` 会重新构建，并停止从同一项目目录启动的旧版 Windows 控制服务，不会停止其他目录中的同名程序。
-- `start.sh` 只负责启动，不会自动构建或重启已有进程。
+- `start.bat` 先做源码哈希检查，仅在有变化时重建；构建成功后停止从同一项目目录启动的旧版 Windows 控制服务，不会停止其他目录中的同名程序。
+- `start.sh` 在 Go 与 npm 可用时同样做哈希检查并按需构建，否则直接使用现有二进制；它不会重启已在运行的进程。
 - 仅修改 `/etc/orbit-console.env` 后，需要执行 `systemctl restart orbit-console`；修改 systemd unit 文件时，需要先执行 `systemctl daemon-reload`，再重启服务。
 - `configs/orbit-console.service` 已显式设置 `-listen`、`-data-dir` 和 `-agent-bin-dir`；仅修改同名环境变量不会覆盖这些命令行参数。

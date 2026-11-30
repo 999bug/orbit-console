@@ -14,6 +14,9 @@ var webAssets embed.FS
 //go:embed install_agent.sh
 var installAgentScript []byte
 
+//go:embed install_agent.ps1
+var installAgentPs1 []byte
+
 //go:embed install_worker.sh
 var installWorkerScript []byte
 
@@ -51,6 +54,12 @@ func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-sh; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(installAgentScript)
+}
+
+func (s *Server) handleInstallAgentPs1(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(installAgentPs1)
 }
 
 func (s *Server) handleWorkerInstallScript(w http.ResponseWriter, r *http.Request) {
