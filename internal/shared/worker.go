@@ -15,6 +15,9 @@ type WorkerInfo struct {
 type Worker struct {
 	ID              int64     `json:"id"`
 	Name            string    `json:"name"`
+	HostID          int64     `json:"host_id,omitempty"`
+	InstallState    string    `json:"install_state,omitempty"`
+	InstallError    string    `json:"install_error,omitempty"`
 	Capabilities    []string  `json:"capabilities"`
 	Status          string    `json:"status"`
 	LastSeenAt      time.Time `json:"last_seen_at"`

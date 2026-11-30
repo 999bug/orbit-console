@@ -273,6 +273,9 @@ export const api = {
       body: JSON.stringify(input),
     });
   },
+  provisionHostWorker(hostId: number) {
+    return request<WorkerProvisionResult>(`/api/hosts/${hostId}/worker`, { method: 'POST' });
+  },
   deleteWorker(id: number) {
     return request<void>(`/api/workers/${id}`, { method: 'DELETE' });
   },

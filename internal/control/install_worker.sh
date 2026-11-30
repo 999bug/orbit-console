@@ -5,6 +5,7 @@ SERVER=""
 TOKEN=""
 WORKER_NAME=""
 WORKER_ID=""
+WORKER_VERSION=""
 INSTALL_ROOT="/opt/orbit-console"
 DATA_ROOT="/var/lib/orbit-console-worker"
 SERVICE_USER="orbit-worker"
@@ -17,6 +18,7 @@ while [[ $# -gt 0 ]]; do
     --token) TOKEN="${2:-}"; shift 2 ;;
     --name) WORKER_NAME="${2:-}"; shift 2 ;;
     --worker-id) WORKER_ID="${2:-}"; shift 2 ;;
+    --worker-version) WORKER_VERSION="${2:-}"; shift 2 ;;
     --install-root) INSTALL_ROOT="${2:-}"; shift 2 ;;
     --data-root) DATA_ROOT="${2:-}"; shift 2 ;;
     --service-user) SERVICE_USER="${2:-}"; shift 2 ;;
@@ -33,7 +35,7 @@ if [[ "$CHANGES_CONFIRMED" != true ]]; then
   exit 2
 fi
 if [[ -z "$SERVER" || -z "$TOKEN" || -z "$WORKER_NAME" || ! "$WORKER_ID" =~ ^[0-9]+$ ]]; then
-  echo "usage: install-worker.sh --confirm-changes --server URL --token TOKEN --name NAME --worker-id ID [--install-root PATH]" >&2
+  echo "usage: install-worker.sh --confirm-changes --server URL --token TOKEN --name NAME --worker-id ID [--worker-version VERSION] [--install-root PATH]" >&2
   exit 2
 fi
 if [[ "$SERVER" != http://* && "$SERVER" != https://* || "$SERVER" == *$'\n'* || "$WORKER_NAME" == *$'\n'* ]]; then
@@ -144,6 +146,7 @@ cat > "$ENV_FILE" <<EOF
 ORBIT_WORKER_SERVER="$(escape_unit "$SERVER")"
 ORBIT_WORKER_ENROLLMENT_TOKEN="$(escape_unit "$TOKEN")"
 ORBIT_WORKER_NAME="$(escape_unit "$WORKER_NAME")"
+ORBIT_WORKER_VERSION="$(escape_unit "$WORKER_VERSION")"
 ORBIT_WORKER_CAPABILITIES="kudu"
 ORBIT_WORKER_STATE_FILE="$(escape_unit "$STATE_FILE")"
 EOF

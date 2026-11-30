@@ -190,6 +190,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/workers/{id}/jobs", s.handleWorkerJobs)
 	mux.HandleFunc("POST /api/workers/{id}/jobs", s.handleWorkerJobs)
 	mux.HandleFunc("POST /api/workers/{id}/provision", s.handleProvisionWorker)
+	mux.HandleFunc("POST /api/hosts/{id}/worker", s.handleProvisionHostWorker)
 
 	mux.HandleFunc("GET /api/clusters", s.handleClusters)
 	mux.HandleFunc("POST /api/clusters", s.handleCreateCluster)
@@ -261,9 +262,21 @@ func (s *Server) ListenAndServe() error {
 		}
 		return err
 	case <-sigCh:
+		log.Printf("shutting down; press Ctrl+C again to force exit")
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		return s.httpServer.Shutdown(ctx)
+		go func() {
+			select {
+			case <-sigCh:
+				log.Printf("second interrupt received, forcing exit")
+				os.Exit(1)
+			case <-ctx.Done():
+			}
+		}()
+		if err := s.httpServer.Shutdown(ctx); err != nil {
+			log.Printf("graceful shutdown incomplete: %v", err)
+		}
+		return nil
 	}
 }
 

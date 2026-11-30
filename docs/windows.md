@@ -38,6 +38,14 @@ start.bat --lan 192.168.1.10
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-all.ps1 -Force
 ```
 
+停止控制端：
+
+```bat
+start.bat --stop
+```
+
+等价于运行 `stop.bat`。它会结束本目录 `bin\` 下启动的所有控制端进程（包括构建替换失败时以 `.new.exe` 运行的进程）。没有运行中的实例时返回成功并给出提示。不要直接关闭控制台窗口：窗口关闭不会执行优雅退出。也可以在原控制台按一次 Ctrl+C 优雅停止；若页面仍有连接导致等待，再按一次 Ctrl+C 会立即强制退出。
+
 控制端数据默认保存在 `data\`，删除前请先备份。
 
 ## 2. 添加 Windows 目标主机

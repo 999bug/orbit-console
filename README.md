@@ -56,6 +56,8 @@ start.bat
 
 `start.bat` 会先对源码做哈希检查：未变化且产物齐全时跳过构建，变化时才安装前端依赖、构建管理端、Windows 控制服务和 Linux / Windows Agent。构建成功后再停止并替换从同一项目目录启动的旧版控制服务；构建失败时不会停止正在运行的旧版本。需要强制重建时先停止控制端，再执行 `powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1 -Force`。
 
+停止控制端使用 `start.bat --stop`（等价于 `stop.bat`），会结束本目录 `bin\` 下启动的控制端进程，包括构建替换失败时以 `.new.exe` 运行的进程。Ctrl+C 可优雅停止；等待超过 10 秒时再按一次 Ctrl+C 会立即退出。
+
 远程 Linux 主机安装 Agent 时，必须使用目标主机可达的控制机地址：
 
 ```bat

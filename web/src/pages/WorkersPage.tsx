@@ -1,8 +1,9 @@
-import { DatabaseOutlined, DeleteOutlined, KeyOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Card, Input, Space, Table, Tag, Typography } from 'antd';
+import { CloudDownloadOutlined, DatabaseOutlined, DeleteOutlined, KeyOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Card, Input, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { HostWorkerInstallModal } from '@/components/HostWorkerInstallModal';
 import { PageState } from '@/components/PageState';
 import { SSHCredentialModal } from '@/components/SSHCredentialModal';
 import { StatusTag } from '@/components/StatusTag';
@@ -22,6 +23,7 @@ export function WorkersPage() {
   const [search, setSearch] = useState('');
   const [deployOpen, setDeployOpen] = useState(false);
   const [deployWorker, setDeployWorker] = useState<Worker>();
+  const [installOpen, setInstallOpen] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
 
   const load = useCallback(() => {
@@ -42,6 +44,15 @@ export function WorkersPage() {
   }, []);
 
   useEffect(() => load(), [load]);
+
+  const installing = workers.some((worker) => worker.install_state === 'installing');
+  useEffect(() => {
+    if (!installing) return;
+    const timer = window.setInterval(() => {
+      api.workers().then(setWorkers).catch(() => undefined);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [installing]);
 
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase();
@@ -97,7 +108,13 @@ export function WorkersPage() {
       render: (status: string, worker) => (
         <Space direction="vertical" size={2}>
           <StatusTag status={status} />
-          {!worker.enrolled && <Typography.Text type="secondary" className="tiny-text">未注册</Typography.Text>}
+          {worker.install_state === 'installing' && <Tag color="processing" className="tiny-text">后台安装中</Tag>}
+          {worker.install_state === 'failed' && (
+            <Tooltip title={worker.install_error || '安装失败，可在操作中重新部署'}>
+              <Tag color="red" className="tiny-text">安装失败</Tag>
+            </Tooltip>
+          )}
+          {!worker.enrolled && worker.install_state !== 'installing' && <Typography.Text type="secondary" className="tiny-text">未注册</Typography.Text>}
         </Space>
       ),
     },
@@ -111,11 +128,14 @@ export function WorkersPage() {
       title: '主机',
       key: 'host',
       width: 210,
-      render: (_, worker) => worker.hostname ? (
-        <div className="table-primary"><span>{worker.hostname}</span><span className="table-secondary">{[worker.os, worker.arch].filter(Boolean).join(' / ') || '—'}</span></div>
+      render: (_, worker) => worker.hostname || worker.host_id ? (
+        <div className="table-primary">
+          <span>{worker.hostname || `主机 #${worker.host_id}`}</span>
+          <span className="table-secondary">{[worker.host_id ? `主机记录 #${worker.host_id}` : '手动添加', worker.os, worker.arch].filter(Boolean).join(' / ')}</span>
+        </div>
       ) : '—',
     },
-    { title: '版本', dataIndex: 'version', width: 100, render: (version: string) => version ? <span className="mono">{version}</span> : '—' },
+    { title: '版本', dataIndex: 'version', width: 170, render: (version: string) => version ? <span className="mono">{version}</span> : '—' },
     { title: '最后在线', dataIndex: 'last_seen_at', width: 180, render: (value: string) => <span className="mono">{formatDateTime(value)}</span> },
     {
       title: '操作',
@@ -142,7 +162,8 @@ export function WorkersPage() {
           <Link to="/kudu" className="ant-btn ant-btn-default"><DatabaseOutlined />Kudu 工作台</Link>
           <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
           {canManage && <Button icon={<KeyOutlined />} onClick={() => setCredentialsOpen(true)}>SSH 凭据</Button>}
-          {canManage && <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>添加并部署 Worker</Button>}
+          {canManage && <Button icon={<PlusOutlined />} onClick={openCreate}>手动添加 Worker</Button>}
+          {canManage && <Button type="primary" icon={<CloudDownloadOutlined />} onClick={() => setInstallOpen(true)}>从主机一键安装</Button>}
         </Space>
       </div>
       <Alert
@@ -150,7 +171,7 @@ export function WorkersPage() {
         type="info"
         showIcon
         message="自动部署前提"
-        description="目标 Linux 主机需要预装 Java 17+、curl 和 systemd，并能访问控制服务的 public-url。安装过程会再次确认 SSH 主机指纹，不会自动安装系统软件包。"
+        description="推荐从主机管理选择主机一键安装：复用已保存的 SSH 凭据和指纹，主机管理安装的 Agent 本身不含 Kudu 运行时。目标 Linux 主机需要预装 Java 17+、curl 和 systemd，并能访问控制服务的 public-url；不会自动安装系统软件包。"
       />
       <Card className="content-card" variant="borderless">
         <div className="list-toolbar">
@@ -168,6 +189,11 @@ export function WorkersPage() {
           />
         </PageState>
       </Card>
+      <HostWorkerInstallModal
+        open={installOpen}
+        onClose={() => setInstallOpen(false)}
+        onInstalled={() => { setInstallOpen(false); load(); }}
+      />
       {deployOpen && (
         <WorkerDeployModal
           worker={deployWorker}

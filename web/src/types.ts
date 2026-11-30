@@ -253,6 +253,9 @@ export interface ClusterInput {
 export interface Worker {
   id: number;
   name: string;
+  host_id?: number;
+  install_state?: string;
+  install_error?: string;
   capabilities: string[];
   status: string;
   last_seen_at: string;

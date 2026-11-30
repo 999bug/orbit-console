@@ -6,6 +6,11 @@ title Orbit Console
 set "CONTROL_BIN=%CD%\bin\orbit-console-control-windows-amd64.exe"
 set "NEW_CONTROL_BIN=%CD%\bin\orbit-console-control-windows-amd64.new.exe"
 
+if /i "%~1"=="--stop" (
+  call "%CD%\stop.bat"
+  exit /b %errorlevel%
+)
+
 if /i "%~1"=="--lan" (
   if "%~2"=="" (
     echo [Orbit Console] Usage: start.bat --lan ^<control-host-ip-or-domain^>
@@ -40,8 +45,7 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%CD%\scripts\bu
 if errorlevel 1 goto build_failed
 if not exist "%CONTROL_BIN%" goto build_failed
 
-set "ORBITCONSOLE_CONTROL_BIN=%CONTROL_BIN%"
-powershell.exe -NoLogo -NoProfile -Command "$ErrorActionPreference = 'Stop'; $target = $env:ORBITCONSOLE_CONTROL_BIN; Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'orbit-console-control-windows-amd64.exe' -and $_.ExecutablePath -eq $target } | ForEach-Object { Write-Host ('[Orbit Console] Stopping previous service (PID ' + $_.ProcessId + ')...'); $processId = $_.ProcessId; Stop-Process -Id $processId -Force; Wait-Process -Id $processId -Timeout 10 -ErrorAction SilentlyContinue }"
+call "%CD%\stop.bat"
 if errorlevel 1 goto restart_failed
 
 if exist "%NEW_CONTROL_BIN%" (

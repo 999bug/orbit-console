@@ -6,7 +6,7 @@ spring:
 
 orbit:
   worker:
-    version: ${project.version}
+    version: ${ORBIT_WORKER_VERSION:dev}
     capabilities: kudu
     state-file: ${ORBIT_WORKER_STATE_FILE:}
     poll-interval: 2s

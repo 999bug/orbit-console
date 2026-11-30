@@ -39,10 +39,27 @@ JAR 不存在、不是普通文件或为空时，Worker 部署接口返回 `503`
 
 SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或其他系统软件包。
 
+主机的 Agent 安装包只包含基础 Agent，不含 Kudu 运行时；Kudu Worker 在“Kudu Worker”页面单独安装。
+
 安装脚本会从 `JAVA_HOME`、SSH 环境的 `PATH`、`/usr/lib/jvm`、`/usr/java`、`/opt` 和 `/usr/local/openjdk-*` 中查找可执行的 Java，选择检测到的最高 JDK 17+ 版本写入 Worker 的 systemd 服务。该过程只检测版本，不会修改系统默认 Java 或 `update-alternatives` 配置。
 
+### 从主机一键安装（推荐）
+
+1. 在“主机管理”中通过 SSH 安装 Agent。安装时会保存 SSH 凭据、地址、指纹和安装目录。
+2. 以管理员进入“Kudu Worker”，点击“从主机一键安装”。
+3. 选择一台显示“可一键安装”的 Linux 主机。Windows 主机、尚未保存 SSH 安装信息的主机不会开放选择。
+4. 确认目标机变更后开始安装。控制服务复用已保存的 SSH 凭据和指纹，自动创建或复用与该主机关联的 Worker 记录，轮换注册令牌并执行安装脚本。
+
+安装请求提交后立即返回，SSH 安装和注册等待在后台执行，不阻塞页面。Worker 列表会显示“后台安装中”；成功后可正常使用，失败时显示“安装失败”并保留脱敏后的错误信息，可重试。
+
+安装成功后 Worker 名称默认取主机名称，并记录 `host_id` 关联。对已安装的主机再次执行会复用同一条 Worker 记录并重新部署。
+
+### 手动添加 Worker
+
+适用于目标机未登记到“主机管理”的情况：
+
 1. 以管理员进入“Kudu Worker”。
-2. 点击“添加并部署 Worker”。
+2. 点击“手动添加 Worker”。
 3. 填写 Worker 名称、SSH 地址、端口和认证方式，或选择已保存凭据。
 4. 确认安装目录，默认 `/opt/orbit-console`。
 5. 点击“测试连接并获取指纹”，通过可信渠道核对 SHA256 指纹。
@@ -79,6 +96,8 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 5. 后续心跳和作业请求使用长期 Worker 令牌。
 
 普通重启会加载已保存的 Worker 令牌，不再次消耗注册令牌。
+
+安装脚本会把 Worker 包版本写入 `/etc/orbit-console/worker-<ID>.env` 的 `ORBIT_WORKER_VERSION`（JAR 修改时间加文件指纹）。Worker 注册和心跳上报该版本，Kudu Worker 列表与 Kudu 工作台据此显示正在运行的 Worker 包版本。旧版本安装的 Worker 需要重新部署一次才能显示。
 
 ## 支持的操作
 

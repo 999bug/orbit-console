@@ -30,6 +30,8 @@ func TestInstallWorkerScriptCreatesIsolatedSystemdService(t *testing.T) {
 		`SERVICE_USER="orbit-worker"`,
 		"orbit-console-worker@.service",
 		"ORBIT_WORKER_STATE_FILE",
+		"ORBIT_WORKER_VERSION",
+		"--worker-version",
 		"chmod 0600 \"$ENV_FILE\"",
 		"User=$SERVICE_USER",
 		"NoNewPrivileges=true",
@@ -199,10 +201,14 @@ func TestProvisionWorkerDeploysRegistersAndAuditsWithoutSecrets(t *testing.T) {
 		"--name 'auto-worker'",
 		fmt.Sprintf("--worker-id %d", worker.ID),
 		"--install-root '/opt/orbit workers'",
+		"--worker-version '",
 	} {
 		if !strings.Contains(command, expected) {
 			t.Fatalf("provision command missing %q: %s", expected, command)
 		}
+	}
+	if !regexp.MustCompile(`--worker-version '\d{8}\.\d{4}-[0-9a-f]{8}'`).MatchString(command) {
+		t.Fatalf("worker command missing artifact version stamp: %s", command)
 	}
 	for _, forbidden := range []string{"saved-password", "saved-sudo"} {
 		if strings.Contains(command, forbidden) {
@@ -331,4 +337,169 @@ func createProvisionTestWorker(t *testing.T, base string, admin *http.Client, na
 		"name": name, "capabilities": []string{"kudu"},
 	}, &worker, nil)
 	return worker
+}
+
+func TestProvisionHostWorkerUsesSavedSSHInfoAndLinksWorker(t *testing.T) {
+	sshServer := newCommandSSHServer(t)
+	server, base, admin := newOptimizationServer(t)
+	host := createPermissionTestHost(t, base, admin)
+	credential := createPermissionTestCredential(t, base, admin, sshServer.port, "saved-sudo")
+	jar := filepath.Join(t.TempDir(), "hadoop-worker.jar")
+	if err := os.WriteFile(jar, []byte("worker-jar-content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server.cfg.WorkerJarPath = jar
+	if _, err := server.db.Exec(`UPDATE hosts SET provision_credential_id = ?, provision_address = ?, provision_port = ?, provision_fingerprint = ?, provision_install_root = ? WHERE id = ?`,
+		credential.ID, "127.0.0.1", sshServer.port, sshServer.fingerprint, "/usr/local", host.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	sshServer.onCommand = func(command string) error {
+		match := regexp.MustCompile(`--token '([^']+)'`).FindStringSubmatch(command)
+		if len(match) != 2 {
+			return fmt.Errorf("host worker command did not contain an enrollment token")
+		}
+		response, err := http.Get(base + "/api/worker/download?token=" + url.QueryEscape(match[1]))
+		if err != nil {
+			return err
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			return fmt.Errorf("worker JAR download failed: %d", response.StatusCode)
+		}
+		payload, err := json.Marshal(shared.WorkerEnrollRequest{
+			EnrollmentToken: match[1],
+			Name:            host.Name,
+			Capabilities:    []string{"kudu"},
+			WorkerInfo:      shared.WorkerInfo{Version: "test", Hostname: "permission-host", OS: "linux", Arch: "amd64"},
+		})
+		if err != nil {
+			return err
+		}
+		enrollResponse, err := http.Post(base+"/api/worker/enroll", "application/json", bytes.NewReader(payload))
+		if err != nil {
+			return err
+		}
+		defer enrollResponse.Body.Close()
+		if enrollResponse.StatusCode != http.StatusOK {
+			return fmt.Errorf("worker enrollment failed: %d", enrollResponse.StatusCode)
+		}
+		return nil
+	}
+
+	var result struct {
+		OK     bool          `json:"ok"`
+		Worker shared.Worker `json:"worker"`
+	}
+	response, body := doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/worker", base, host.ID), nil, nil)
+	if response.StatusCode != http.StatusAccepted {
+		t.Fatalf("host worker provision status = %d: %s", response.StatusCode, body)
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK || result.Worker.HostID != host.ID || result.Worker.InstallState != "installing" {
+		t.Fatalf("unexpected host worker result: %s", body)
+	}
+	if result.Worker.Name != host.Name {
+		t.Fatalf("worker name = %q, want %q", result.Worker.Name, host.Name)
+	}
+	command := nextSSHCommand(t, sshServer)
+	for _, expected := range []string{
+		"/install-worker.sh",
+		`bash "$tmp" --confirm-changes --server`,
+		fmt.Sprintf("--worker-id %d", result.Worker.ID),
+		`--name 'permission-host'`,
+		"--install-root '/opt/orbit-console'",
+		"--worker-version '",
+	} {
+		if !strings.Contains(command, expected) {
+			t.Fatalf("host worker command missing %q: %s", expected, command)
+		}
+	}
+	if !regexp.MustCompile(`--worker-version '\d{8}\.\d{4}-[0-9a-f]{8}'`).MatchString(command) {
+		t.Fatalf("worker command missing artifact version stamp: %s", command)
+	}
+	for _, forbidden := range []string{"saved-password", "saved-sudo"} {
+		if strings.Contains(command, forbidden) {
+			t.Fatalf("host worker provision exposed %q", forbidden)
+		}
+	}
+	installed := waitHostWorkerInstallState(t, server, result.Worker.ID, "installed")
+	if !installed.Enrolled || installed.Status != "online" || installed.InstallError != "" {
+		t.Fatalf("unexpected installed worker: %+v", installed)
+	}
+	var auditDetail string
+	if err := server.db.QueryRow(`SELECT detail FROM audit_logs WHERE action = 'worker.provision_from_host'`).Scan(&auditDetail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(auditDetail, fmt.Sprintf(`"host_id":"%d"`, host.ID)) {
+		t.Fatalf("host worker audit missing host link: %s", auditDetail)
+	}
+	for _, forbidden := range []string{"saved-password", "saved-sudo", "orbit_enroll_"} {
+		if strings.Contains(auditDetail, forbidden) {
+			t.Fatalf("host worker audit exposed %q: %s", forbidden, auditDetail)
+		}
+	}
+
+	response, body = doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/worker", base, host.ID), nil, nil)
+	if response.StatusCode != http.StatusAccepted {
+		t.Fatalf("host worker redeploy status = %d: %s", response.StatusCode, body)
+	}
+	var redeployed struct {
+		Worker shared.Worker `json:"worker"`
+	}
+	if err := json.Unmarshal(body, &redeployed); err != nil {
+		t.Fatal(err)
+	}
+	if redeployed.Worker.ID != result.Worker.ID {
+		t.Fatalf("redeploy created a new worker %d, want %d", redeployed.Worker.ID, result.Worker.ID)
+	}
+	waitHostWorkerInstallState(t, server, result.Worker.ID, "installed")
+	var workerCount int
+	if err := server.db.QueryRow(`SELECT COUNT(*) FROM workers WHERE host_id = ?`, host.ID).Scan(&workerCount); err != nil {
+		t.Fatal(err)
+	}
+	if workerCount != 1 {
+		t.Fatalf("worker rows for host = %d, want 1", workerCount)
+	}
+}
+
+func waitHostWorkerInstallState(t *testing.T, server *Server, workerID int64, state string) shared.Worker {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	var worker shared.Worker
+	var err error
+	for time.Now().Before(deadline) {
+		worker, err = server.workerByID(workerID)
+		if err == nil && worker.InstallState == state {
+			return worker
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("worker %d install state = %q (err %v), want %q", workerID, worker.InstallState, err, state)
+	return worker
+}
+
+func TestProvisionHostWorkerRequiresSavedSSHInfoAndLinuxHost(t *testing.T) {
+	server, base, admin := newOptimizationServer(t)
+	host := createPermissionTestHost(t, base, admin)
+	jar := filepath.Join(t.TempDir(), "hadoop-worker.jar")
+	if err := os.WriteFile(jar, []byte("jar"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server.cfg.WorkerJarPath = jar
+
+	response, body := doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/worker", base, host.ID), nil, nil)
+	if response.StatusCode != http.StatusConflict || !strings.Contains(string(body), "saved SSH install info") {
+		t.Fatalf("missing provision info status = %d: %s", response.StatusCode, body)
+	}
+
+	if _, err := server.db.Exec(`UPDATE hosts SET os = 'windows', provision_credential_id = 1, provision_address = '127.0.0.1', provision_port = 22, provision_fingerprint = 'SHA256:test' WHERE id = ?`, host.ID); err != nil {
+		t.Fatal(err)
+	}
+	response, body = doJSON(t, admin, http.MethodPost, fmt.Sprintf("%s/api/hosts/%d/worker", base, host.ID), nil, nil)
+	if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "Linux") {
+		t.Fatalf("windows host worker status = %d: %s", response.StatusCode, body)
+	}
 }

@@ -13,14 +13,15 @@ import (
 	"orbit-console/internal/shared"
 )
 
-const workerColumns = `id, name, capabilities, status, last_seen_at, version, os, arch, hostname, worker_token_hash, created_at, updated_at`
+const workerColumns = `id, name, host_id, capabilities, status, last_seen_at, version, os, arch, hostname, worker_token_hash, install_state, install_error, created_at, updated_at`
 
 func scanWorker(scanner rowScanner) (shared.Worker, error) {
 	var worker shared.Worker
 	var capabilities, tokenHash string
 	if err := scanner.Scan(
-		&worker.ID, &worker.Name, &capabilities, &worker.Status, &worker.LastSeenAt,
+		&worker.ID, &worker.Name, &worker.HostID, &capabilities, &worker.Status, &worker.LastSeenAt,
 		&worker.Version, &worker.OS, &worker.Arch, &worker.Hostname, &tokenHash,
+		&worker.InstallState, &worker.InstallError,
 		&worker.CreatedAt, &worker.UpdatedAt,
 	); err != nil {
 		return worker, err
@@ -41,6 +42,10 @@ func scanWorker(scanner rowScanner) (shared.Worker, error) {
 
 func (s *Server) workerByID(id int64) (shared.Worker, error) {
 	return scanWorker(s.db.QueryRow(`SELECT `+workerColumns+` FROM workers WHERE id = ?`, id))
+}
+
+func (s *Server) workerByHostID(hostID int64) (shared.Worker, error) {
+	return scanWorker(s.db.QueryRow(`SELECT `+workerColumns+` FROM workers WHERE host_id = ? ORDER BY id LIMIT 1`, hostID))
 }
 
 func (s *Server) handleWorkers(w http.ResponseWriter, r *http.Request) {
