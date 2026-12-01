@@ -43,8 +43,6 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	rows.Close()
 	now := time.Now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UTC()
-	// Run timestamps are UTC RFC3339; fixed-width fractions preserve lexical ordering at midnight.
-	dayStartText := dayStart.Format("2006-01-02T15:04:05.000000000Z")
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM change_tasks`).Scan(&stats.TasksTotal); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to count tasks")
 		return
@@ -53,11 +51,12 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to count enabled tasks")
 		return
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM task_runs WHERE created_at >= ?`, dayStartText).Scan(&stats.RunsToday); err != nil {
+	// Pass time.Time so the driver formats the boundary exactly like stored timestamps.
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM task_runs WHERE created_at >= ?`, dayStart).Scan(&stats.RunsToday); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to count today's runs")
 		return
 	}
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM task_runs WHERE created_at >= ? AND status = 'failed'`, dayStartText).Scan(&stats.RunsFailed); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM task_runs WHERE created_at >= ? AND status = 'failed'`, dayStart).Scan(&stats.RunsFailed); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to count failed runs")
 		return
 	}

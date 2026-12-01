@@ -221,6 +221,10 @@ func TestApplySavedSSHCredential(t *testing.T) {
 }
 
 func TestDashboardUsesHostStatusAndCalendarDay(t *testing.T) {
+	previousLocal := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = previousLocal })
+
 	server, base, admin := newOptimizationServer(t)
 	now := time.Now().UTC()
 	localNow := time.Now()
