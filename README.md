@@ -80,7 +80,7 @@ docker run -d --name orbit-console --restart unless-stopped \
   ghcr.io/999bug/orbit-console:latest
 ```
 
-镜像以 UID/GID `10001` 运行，宿主机目录必须对该用户可写。`/data` 保存 SQLite 数据库与加密材料，删除容器或更新镜像不会丢失数据。生产环境请把 `latest` 换成固定版本标签（例如 `v0.1.1`）；SELinux 主机需要给挂载加 `:Z`；Windows/macOS 的 Docker Desktop 请把宿主机路径换成实际目录。升级时保留 `/opt/orbit-console/data`，按 [Docker 更新镜像](docs/deployment.md#更新镜像) 替换版本标签。
+镜像以 UID/GID `10001` 运行，宿主机目录必须对该用户可写。`/data` 保存 SQLite 数据库与加密材料，删除容器或更新镜像不会丢失数据。生产环境请把 `latest` 换成固定版本标签（例如 `v0.1.2`）；SELinux 主机需要给挂载加 `:Z`；Windows/macOS 的 Docker Desktop 请把宿主机路径换成实际目录。升级时保留 `/opt/orbit-console/data`，按 [Docker 更新镜像](docs/deployment.md#更新镜像) 替换版本标签；标准单容器部署也可以使用 [一键更新脚本](docs/deployment.md#一键更新脚本)。
 
 镜像支持 linux/amd64 与 linux/arm64。`ORBITCONSOLE_PUBLIC_URL` 必须是目标主机能访问到的控制服务地址；未设置 `ORBITCONSOLE_ADMIN_PASSWORD` 时，首次启动的随机密码见 `docker logs orbit-console`。
 
