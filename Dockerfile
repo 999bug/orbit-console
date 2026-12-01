@@ -5,19 +5,17 @@ ARG TARGETARCH
 
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -S -g 10001 orbit \
-    && adduser -S -D -H -u 10001 -G orbit orbit
+    && adduser -S -D -H -u 10001 -G orbit orbit \
+    && mkdir -p /data \
+    && chown -R orbit:orbit /data
 
 WORKDIR /app
 
-COPY bin/orbit-console-control-linux-${TARGETARCH} /app/orbit-console-control
-COPY bin/orbit-console-agent-linux-amd64 /app/bin/orbit-console-agent-linux-amd64
-COPY bin/orbit-console-agent-linux-arm64 /app/bin/orbit-console-agent-linux-arm64
-COPY bin/orbit-console-agent-windows-amd64.exe /app/bin/orbit-console-agent-windows-amd64.exe
+COPY --chmod=0755 bin/orbit-console-control-linux-${TARGETARCH} /app/orbit-console-control
+COPY --chmod=0755 bin/orbit-console-agent-linux-amd64 /app/bin/orbit-console-agent-linux-amd64
+COPY --chmod=0755 bin/orbit-console-agent-linux-arm64 /app/bin/orbit-console-agent-linux-arm64
+COPY --chmod=0755 bin/orbit-console-agent-windows-amd64.exe /app/bin/orbit-console-agent-windows-amd64.exe
 COPY bin/hadoop-worker.jar /app/bin/hadoop-worker.jar
-
-RUN chmod 0755 /app/orbit-console-control /app/bin/orbit-console-agent-* \
-    && mkdir -p /data \
-    && chown -R orbit:orbit /data
 
 ENV ORBITCONSOLE_LISTEN=0.0.0.0:8080 \
     ORBITCONSOLE_DATA_DIR=/data \

@@ -21,6 +21,8 @@
         <java.version>17</java.version>
         <kudu.version>1.17.1</kudu.version>
         <jsoup.version>1.16.2</jsoup.version>
+        <!-- 固定构建时间戳，使未改动的 Worker JAR 逐字节一致，便于复用 Docker 层。 -->
+        <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
     </properties>
 
     <dependencies>

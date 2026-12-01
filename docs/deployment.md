@@ -83,7 +83,7 @@ docker run -d --name orbit-console --restart unless-stopped \
 
 ### 更新镜像
 
-数据目录在容器外，更新时只替换容器，不要删除 `/opt/orbit-console/data`。以下命令中的 `v0.1.1` 替换为要升级到的版本标签。
+数据目录在容器外，更新时只替换容器，不要删除 `/opt/orbit-console/data`。以下命令中的 `v0.1.1` 替换为要升级到的版本标签。`docker pull` 只下载本机缺失的镜像层；控制端、Agent 或 Worker JAR 内容未变化时，对应层可以直接复用。
 
 1. 记录当前版本并拉取新镜像：
 
