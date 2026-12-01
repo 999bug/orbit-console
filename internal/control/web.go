@@ -39,15 +39,26 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 		}
 		filePath = "index.html"
 	}
-	contentType := mime.TypeByExtension(path.Ext(filePath))
-	if contentType == "" {
-		contentType = "text/html; charset=utf-8"
-	}
-	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Type", staticContentType(filePath))
 	if strings.HasPrefix(filePath, "assets/") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
 	_, _ = w.Write(data)
+}
+
+func staticContentType(filePath string) string {
+	ext := strings.ToLower(path.Ext(filePath))
+	switch ext {
+	case ".webmanifest":
+		return "application/manifest+json"
+	case ".ico":
+		return "image/x-icon"
+	}
+	contentType := mime.TypeByExtension(ext)
+	if contentType == "" {
+		contentType = "text/html; charset=utf-8"
+	}
+	return contentType
 }
 
 func (s *Server) handleInstallScript(w http.ResponseWriter, r *http.Request) {

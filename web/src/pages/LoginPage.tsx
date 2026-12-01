@@ -1,4 +1,4 @@
-import { ApiOutlined, ArrowRightOutlined, LockOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons';
+import { ArrowRightOutlined, LockOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons';
 import { Alert, Button, Card, Form, Input, Typography } from 'antd';
 import { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
@@ -30,7 +30,7 @@ export function LoginPage() {
   return (
     <main className="login-page">
       <section className="login-story" aria-label="产品介绍">
-        <div className="login-brand"><span className="brand__mark"><ApiOutlined /></span><span>Orbit Console<small>CONTROL PLANE</small></span></div>
+        <div className="login-brand"><img className="brand__mark" src="/favicon.svg" alt="" /><span>Orbit Console<small>CONTROL PLANE</small></span></div>
         <div className="login-story__content">
           <Typography.Text className="login-eyebrow">LINUX FILE OPERATIONS / CONTROLLED</Typography.Text>
           <Typography.Title>让每一次文件变更，<br />都有计划、有边界、<br /><span>有迹可循。</span></Typography.Title>

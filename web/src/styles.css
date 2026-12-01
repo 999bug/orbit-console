@@ -79,14 +79,8 @@ a { color: var(--teal); }
   width: 34px;
   height: 34px;
   flex: 0 0 34px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #d4eef0;
-  border: 1px solid #5f939c;
-  background: #254756;
-  font-size: 20px;
-  border-radius: 4px;
+  display: block;
+  object-fit: contain;
 }
 .brand__text { display: flex; flex-direction: column; line-height: 1.2; overflow: hidden; }
 .brand__text strong { font-size: 17px; letter-spacing: 0.08em; }

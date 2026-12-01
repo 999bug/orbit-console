@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Orbits -->
+  <g stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="256" cy="256" rx="92" ry="212" stroke="#FBBC05" />
+    <path d="M 44 256 A 212 92 0 0 1 468 256" stroke="#FBBC05" />
+    <path d="M 468 256 A 212 92 0 0 1 44 256" stroke="#34A853" />
+    <ellipse cx="256" cy="256" rx="212" ry="92" transform="rotate(-45 256 256)" stroke="#34A853" />
+    <ellipse cx="256" cy="256" rx="212" ry="92" transform="rotate(45 256 256)" stroke="#EA4335" />
+  </g>
+  <!-- Agent Satellite Nodes -->
+  <g>
+    <circle cx="256.0" cy="468.0" r="23" fill="#FBBC05" />
+    <circle cx="44.0" cy="256.0" r="24" fill="#4285F4" />
+    <circle cx="468.0" cy="256.0" r="24" fill="#34A853" />
+    <circle cx="65.46" cy="215.67" r="19" fill="#FBBC05" />
+    <circle cx="446.54" cy="215.67" r="19" fill="#EA4335" />
+    <circle cx="106.09" cy="106.09" r="25" fill="#EA4335" />
+    <circle cx="405.91" cy="405.91" r="25" fill="#EA4335" />
+    <circle cx="405.91" cy="106.09" r="25" fill="#4285F4" />
+    <circle cx="106.09" cy="405.91" r="25" fill="#EA4335" />
+  </g>
+  <!-- Central Console Core -->
+  <circle cx="256" cy="256" r="68" fill="#4285F4" />
+  <!-- Terminal Prompt >_ -->
+  <path d="M 224 229 L 252 256 L 224 283" stroke="#FFFFFF" stroke-width="11" stroke-linecap="butt" stroke-linejoin="miter" />
+  <path d="M 260 283 H 294" stroke="#FFFFFF" stroke-width="11" stroke-linecap="butt" />
+</svg>

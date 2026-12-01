@@ -1,5 +1,4 @@
 import {
-  ApiOutlined,
   AuditOutlined,
   CloudServerOutlined,
   ClusterOutlined,
@@ -105,7 +104,7 @@ export function MainLayout() {
         className="app-sider"
       >
         <NavLink to="/dashboard" className="brand">
-          <span className="brand__mark"><ApiOutlined /></span>
+          <img className="brand__mark" src="/favicon.svg" alt="" />
           {!collapsed && (
             <span className="brand__text">
               <strong>Orbit Console</strong>
