@@ -19,7 +19,11 @@ try {
     if ($LASTEXITCODE -eq 0 -and $shaOutput) { $gitSha = $shaOutput.Trim() }
 }
 catch { }
-$buildVersion = "$(Get-Date -Format 'yyyyMMdd.HHmm')-$gitSha"
+if ($env:ORBIT_BUILD_VERSION) {
+    $buildVersion = $env:ORBIT_BUILD_VERSION
+} else {
+    $buildVersion = "$(Get-Date -Format 'yyyyMMdd.HHmm')-$gitSha"
+}
 $agentLdflags = "-X main.version=$buildVersion"
 $controlLdflags = "-X main.buildVersion=$buildVersion"
 Write-Host "build version: $buildVersion"

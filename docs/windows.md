@@ -12,7 +12,10 @@
 
 ## 1. 启动控制端
 
-环境要求：Windows 10+、Go 1.24+、Node.js 22 LTS+、npm。
+环境要求：Windows 10+。
+
+- 使用 [Releases](https://github.com/999bug/orbit-console/releases) 发布包：无需安装 Go、Node.js 或 npm，解压后直接运行 `start.bat`。
+- 从源码运行：需要 Go 1.24+、Node.js 22 LTS+、npm。
 
 ```bat
 start.bat
@@ -31,6 +34,7 @@ start.bat --lan 192.168.1.10
 - 源码未变化且产物齐全时直接跳过编译，通常 1 秒内完成。
 - 源码变化时重新构建管理端、Windows 控制端和 Linux / Windows Agent，再用 `.new.exe` 替换正式文件并重启服务。
 - 构建失败时不会停止正在运行的旧服务。
+- 缺少 Go/Node.js 或 `scripts\build-all.ps1` 时，直接使用 `bin\` 中的预编译二进制；两者都不存在时提示安装工具链或下载发布包。
 
 需要忽略哈希强制重建（先停止运行中的控制端，否则 exe 被占用无法覆盖）：
 

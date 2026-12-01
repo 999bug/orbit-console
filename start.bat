@@ -29,13 +29,23 @@ if not defined ORBITCONSOLE_ADMIN_USERNAME set "ORBITCONSOLE_ADMIN_USERNAME=admi
 
 where powershell.exe >nul 2>nul
 if errorlevel 1 goto missing_powershell
-where go >nul 2>nul
-if errorlevel 1 goto missing_go
-where node >nul 2>nul
-if errorlevel 1 goto missing_node
-where npm >nul 2>nul
-if errorlevel 1 goto missing_npm
 
+set "CAN_BUILD=1"
+if not exist "%CD%\scripts\build-all.ps1" set "CAN_BUILD=0"
+where go >nul 2>nul || set "CAN_BUILD=0"
+where node >nul 2>nul || set "CAN_BUILD=0"
+where npm >nul 2>nul || set "CAN_BUILD=0"
+
+if "%CAN_BUILD%"=="1" goto build_from_source
+if exist "%CONTROL_BIN%" (
+  echo [Orbit Console] Go/Node.js not found; using prebuilt binaries.
+  goto run
+)
+echo [Orbit Console] No prebuilt control binary found and the build toolchain is incomplete.
+echo [Orbit Console] Install Go 1.24+ and Node.js 22 LTS+, or download a release package containing bin\.
+goto failed
+
+:build_from_source
 rem PowerShell 7 puts its own module paths here; Windows PowerShell 5.1 then
 rem fails to autoload built-in cmdlets such as Get-FileHash and Stop-Process.
 set "PSModulePath="
@@ -55,7 +65,13 @@ if exist "%NEW_CONTROL_BIN%" (
     set "CONTROL_BIN=%NEW_CONTROL_BIN%"
   )
 )
+goto run_ready
 
+:run
+call "%CD%\stop.bat"
+if errorlevel 1 goto restart_failed
+
+:run_ready
 if not exist "%ORBITCONSOLE_DATA_DIR%" mkdir "%ORBITCONSOLE_DATA_DIR%"
 if not exist "%ORBITCONSOLE_AGENT_BIN_DIR%" mkdir "%ORBITCONSOLE_AGENT_BIN_DIR%"
 
@@ -74,15 +90,6 @@ exit /b %errorlevel%
 
 :missing_powershell
 echo [Orbit Console] Windows PowerShell is required.
-goto failed
-:missing_go
-echo [Orbit Console] Go 1.24 or newer is required: https://go.dev/dl/
-goto failed
-:missing_node
-echo [Orbit Console] Node.js 22 LTS or newer is required: https://nodejs.org/
-goto failed
-:missing_npm
-echo [Orbit Console] npm is required; install it with Node.js.
 goto failed
 :build_failed
 echo [Orbit Console] Automatic build failed; fix the error above and run start.bat again.

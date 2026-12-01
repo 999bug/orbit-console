@@ -3,6 +3,8 @@
 本文介绍 Orbit Console 的构建、启动、配置和生产部署方式。
 
 - [环境要求](#环境要求)
+- [发布包部署](#发布包部署)
+- [Docker 部署](#docker-部署)
 - [获取源码](#获取源码)
 - [构建](#构建)
 - [启动](#启动)
@@ -15,9 +17,10 @@
 
 | 组件 | 要求 |
 | --- | --- |
-| 控制服务 | Go 1.24+ |
-| 管理端 | Node.js 22 LTS+、npm |
-| Windows 一键启动 | Windows PowerShell、Go、Node.js、npm |
+| 发布包（Windows / Linux） | 对应操作系统与可用端口；无需 Go、Node.js、Maven |
+| Docker | Docker 20.10+，可访问 `ghcr.io` |
+| 源码构建 | Go 1.24+、Node.js 22 LTS+、npm |
+| Windows 一键启动 | Windows PowerShell；源码构建还需要 Go、Node.js、npm |
 | Linux Agent 目标主机 | Linux、Bash、systemd、`curl` |
 | Windows Agent 目标主机 | Windows 10 及以上、管理员 PowerShell |
 | 目录 ACL | `setfacl`，通常由 `acl` 软件包提供 |
@@ -25,6 +28,48 @@
 | Kudu Worker 目标主机 | Java 17+、`curl`、systemd |
 
 控制服务可运行在 Windows 和 Linux 上。当前构建脚本生成 Windows amd64、Linux amd64 和 Linux arm64 的控制服务与 Agent，不生成 macOS 二进制。
+
+## 发布包部署
+
+从 [Releases](https://github.com/999bug/orbit-console/releases) 下载对应系统的发布包。发布包包含控制服务、各平台 Agent、可选的 Kudu Worker JAR 和文档，无需安装构建工具链。
+
+Windows：
+
+```bat
+:: 解压后进入目录
+start.bat
+```
+
+Linux：
+
+```bash
+tar -xzf orbit-console_<版本>_linux_amd64.tar.gz
+cd orbit-console_<版本>_linux_amd64
+chmod +x start.sh
+./start.sh
+```
+
+启动脚本会在解压目录创建 `data/` 保存 SQLite 数据和 `bin/` 存放 Agent 二进制。远程主机接入使用 `start.bat --lan <控制机IP>` 或 `./start.sh --lan <控制机IP>`。未设置 `ORBITCONSOLE_ADMIN_PASSWORD` 时，首次启动生成的随机管理员密码打印在控制台或服务日志中。
+
+`start.sh` 在没有 Go/npm 或没有构建脚本时直接使用 `bin/` 中的预编译二进制；`start.bat` 在缺少 Go/Node.js 或构建脚本时同样回退到预编译二进制。
+
+## Docker 部署
+
+```bash
+docker run -d --name orbit-console --restart unless-stopped \
+  -p 8080:8080 \
+  -v orbit-console-data:/data \
+  -e ORBITCONSOLE_PUBLIC_URL=http://<控制机IP>:8080 \
+  -e ORBITCONSOLE_ADMIN_PASSWORD='change-me' \
+  ghcr.io/999bug/orbit-console:latest
+```
+
+- 镜像支持 linux/amd64 与 linux/arm64，包含控制服务、各平台 Agent 与 Kudu Worker JAR。
+- 数据保存在容器内 `/data`，示例挂载了名为 `orbit-console-data` 的卷。
+- `ORBITCONSOLE_PUBLIC_URL` 必须是目标主机能访问到的控制服务地址；只在本机管理时可以使用 `http://127.0.0.1:8080`。
+- 生产环境建议固定版本标签，例如 `ghcr.io/999bug/orbit-console:v0.1.0`，不要长期使用 `latest`。
+- 未设置 `ORBITCONSOLE_ADMIN_PASSWORD` 时，随机管理员密码见 `docker logs orbit-console`。
+- 容器内默认监听 `0.0.0.0:8080`；需要 HTTPS 时在容器前放置反向代理。
 
 ## 获取源码
 

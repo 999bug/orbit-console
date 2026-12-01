@@ -43,16 +43,54 @@ flowchart LR
 
 ## 快速开始
 
+### 下载发布包（推荐）
+
+从 [Releases](https://github.com/999bug/orbit-console/releases) 下载对应系统的包，解压后直接启动，无需安装 Go、Node.js 或 Maven：
+
+| 平台 | 发布包 |
+| --- | --- |
+| Windows 10+ | `orbit-console_<版本>_windows_amd64.zip` |
+| Linux amd64 | `orbit-console_<版本>_linux_amd64.tar.gz` |
+| Linux arm64 | `orbit-console_<版本>_linux_arm64.tar.gz` |
+
+Windows 双击 `start.bat`；Linux 执行：
+
+```bash
+chmod +x start.sh
+./start.sh
+```
+
+发布包已包含控制服务、各平台 Agent 和可选的 Kudu Worker JAR。远程主机接入时使用 `start.bat --lan <控制机IP>` 或 `./start.sh --lan <控制机IP>`。
+
+Windows 二进制未签名，首次运行如出现 SmartScreen 提示，选择“更多信息 → 仍要运行”。
+
+### Docker
+
+```bash
+docker run -d --name orbit-console --restart unless-stopped \
+  -p 8080:8080 \
+  -v orbit-console-data:/data \
+  -e ORBITCONSOLE_PUBLIC_URL=http://<控制机IP>:8080 \
+  -e ORBITCONSOLE_ADMIN_PASSWORD='change-me' \
+  ghcr.io/999bug/orbit-console:latest
+```
+
+镜像支持 linux/amd64 与 linux/arm64。`ORBITCONSOLE_PUBLIC_URL` 必须是目标主机能访问到的控制服务地址；未设置 `ORBITCONSOLE_ADMIN_PASSWORD` 时，首次启动的随机密码见 `docker logs orbit-console`。
+
 ### 环境要求
+
+使用发布包或 Docker 时，控制机只需要对应操作系统和可用端口。
+
+从源码构建：
 
 - Go 1.24+
 - Node.js 22 LTS+ 与 npm
-- 可选 Worker：JDK 17+ 与 Maven
-- Agent 目标主机：Linux（systemd、`curl`，安装或修复 ACL 必须具备 `setfacl`）或 Windows 10 及以上
+
+可选 Kudu Worker 构建需要 JDK 17+ 与 Maven。Agent 目标主机为 Linux（systemd、`curl`，安装或修复 ACL 必须具备 `setfacl`）或 Windows 10 及以上。
 
 完整部署要求见 [部署文档](docs/deployment.md#环境要求)。
 
-### Windows
+### 源码构建（Windows）
 
 ```bat
 git clone https://github.com/999bug/orbit-console.git
@@ -74,7 +112,7 @@ start.bat --lan 192.168.1.10
 
 Windows 10 及以上目标主机不支持 SSH 一键安装：在主机详情的“注册 / 安装 → 令牌与手动安装”中切换到 Windows，复制命令并在目标机的管理员 PowerShell 中执行即可。脚本会注册 `OrbitConsoleAgent` 计划任务并以 SYSTEM 身份开机运行。启动、安装、升级、卸载与排查步骤见 [Windows 使用说明](docs/windows.md)。
 
-### Linux
+### 源码构建（Linux）
 
 ```bash
 git clone https://github.com/999bug/orbit-console.git
@@ -117,6 +155,7 @@ Agent 安装、ACL 修复和文件任务的完整说明见 [Agent 使用文档](
 | [Kudu Worker](docs/worker.md) | Worker 构建、部署、注册与服务排查 |
 | [架构说明](docs/architecture.md) | 组件职责、协议流程、数据存储与安全模型 |
 | [故障排查](docs/troubleshooting.md) | 安装、权限、离线、Worker 等常见问题 |
+| [发布流程](docs/release.md) | 版本号、手动触发发布、产物与镜像验证 |
 
 ## 开发
 

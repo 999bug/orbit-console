@@ -3,7 +3,9 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-if command -v go >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+if [[ ! -f scripts/build-all.sh ]]; then
+  echo "[Orbit Console] Build script not found; using prebuilt binaries." >&2
+elif command -v go >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
   echo "[Orbit Console] Checking source changes and rebuilding when needed..."
   bash scripts/build-all.sh --startup
 else

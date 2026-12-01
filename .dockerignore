@@ -1,0 +1,9 @@
+*
+!bin
+!bin/**
+bin/file-console-*
+bin/orbit-console-control
+bin/orbit-console-agent
+bin/orbit-console-control-windows-amd64.exe
+bin/orbit-console-control-windows-amd64.exe~
+bin/.build-stamp*

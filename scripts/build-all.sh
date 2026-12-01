@@ -14,7 +14,7 @@ done
 
 mkdir -p bin
 
-build_version="$(date +%Y%m%d.%H%M)-$(git rev-parse --short HEAD 2>/dev/null || echo nogit)"
+build_version="${ORBIT_BUILD_VERSION:-$(date +%Y%m%d.%H%M)-$(git rev-parse --short HEAD 2>/dev/null || echo nogit)}"
 agent_ldflags="-X main.version=$build_version"
 control_ldflags="-X main.buildVersion=$build_version"
 echo "build version: $build_version"
