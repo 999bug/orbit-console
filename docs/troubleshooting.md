@@ -169,6 +169,8 @@ journalctl -u orbit-console-worker@<ID> -n 100 --no-pager
 
 将 `<ID>` 替换为控制台显示的 Worker ID。
 
+如果日志提示 `Unit orbit-console-worker@<ID>.service has a bad unit file setting`，检查 `/etc/systemd/system/orbit-console-worker@.service` 的 `WorkingDirectory=` 是否带引号。systemd 不会去掉该指令值的引号，会把路径开头的 `"` 当作路径内容并判定为相对路径，导致服务无法启动。0.1.1 之前的控制服务会生成带引号的单元文件；升级控制服务后重新部署即可。临时手动修复：去掉 `WorkingDirectory` 值两侧的引号，执行 `systemctl daemon-reload`，再重启对应服务。
+
 ## Worker 重启后离线
 
 普通重启应加载：
