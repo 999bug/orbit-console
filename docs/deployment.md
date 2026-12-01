@@ -55,19 +55,28 @@ chmod +x start.sh
 
 ## Docker 部署
 
+数据目录（SQLite 数据库与加密材料）必须放在容器外。默认使用宿主机目录绑定，便于直接备份：
+
 ```bash
+sudo mkdir -p /opt/orbit-console/data
+sudo chown -R 10001:10001 /opt/orbit-console/data
+
 docker run -d --name orbit-console --restart unless-stopped \
   -p 8080:8080 \
-  -v orbit-console-data:/data \
+  -v /opt/orbit-console/data:/data \
   -e ORBITCONSOLE_PUBLIC_URL=http://<控制机IP>:8080 \
   -e ORBITCONSOLE_ADMIN_PASSWORD='change-me' \
-  ghcr.io/999bug/orbit-console:latest
+  ghcr.io/999bug/orbit-console:v0.1.0
 ```
 
+- 镜像以 UID/GID `10001`（`orbit`）运行；绑定宿主机目录时必须保证该目录可写，否则 SQLite 无法创建数据库。
+- 使用独立磁盘时，先把磁盘挂载到宿主机（例如 `/opt/orbit-console`），再在其下创建 `data` 目录并授权。
+- SELinux 主机（如 RHEL/CentOS）挂载时追加 `:Z`：`-v /opt/orbit-console/data:/data:Z`。
+- 备份直接针对宿主机目录，例如 `rsync -a /opt/orbit-console/data/ /backup/orbit-console/`；恢复时先停止容器，回填目录后再启动。
+- 也可以改用 Docker 命名卷 `-v orbit-console-data:/data`：无需手动建目录和授权，Linux 下数据位于 `/var/lib/docker/volumes/orbit-console-data/_data`，但路径较深，手动备份不如绑定目录直观。
 - 镜像支持 linux/amd64 与 linux/arm64，包含控制服务、各平台 Agent 与 Kudu Worker JAR。
-- 数据保存在容器内 `/data`，示例挂载了名为 `orbit-console-data` 的卷。
 - `ORBITCONSOLE_PUBLIC_URL` 必须是目标主机能访问到的控制服务地址；只在本机管理时可以使用 `http://127.0.0.1:8080`。
-- 生产环境建议固定版本标签，例如 `ghcr.io/999bug/orbit-console:v0.1.0`，不要长期使用 `latest`。
+- 生产环境固定版本标签（例如 `ghcr.io/999bug/orbit-console:v0.1.0`），不要长期使用 `latest`。
 - 未设置 `ORBITCONSOLE_ADMIN_PASSWORD` 时，随机管理员密码见 `docker logs orbit-console`。
 - 容器内默认监听 `0.0.0.0:8080`；需要 HTTPS 时在容器前放置反向代理。
 
