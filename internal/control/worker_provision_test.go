@@ -48,6 +48,14 @@ func TestInstallWorkerScriptCreatesIsolatedSystemdService(t *testing.T) {
 			t.Fatalf("worker installer must not automatically install packages: %q", forbidden)
 		}
 	}
+	// systemd does not strip quotes from WorkingDirectory, so a quoted value is
+	// treated as a relative path and the service refuses to start.
+	if strings.Contains(script, `WorkingDirectory="$(escape_unit "$INSTANCE_DIR")"`) {
+		t.Fatal("WorkingDirectory must not be quoted: systemd treats the quotes as part of the path")
+	}
+	if !strings.Contains(script, `WorkingDirectory=$(escape_unit "$INSTANCE_DIR")`) {
+		t.Fatal("worker installer missing unquoted WorkingDirectory")
+	}
 }
 
 func TestWorkerDownloadRequiresUnusedEnrollmentToken(t *testing.T) {
