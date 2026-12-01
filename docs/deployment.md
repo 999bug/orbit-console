@@ -5,6 +5,7 @@
 - [环境要求](#环境要求)
 - [发布包部署](#发布包部署)
 - [Docker 部署](#docker-部署)
+  - [更新镜像](#更新镜像)
 - [获取源码](#获取源码)
 - [构建](#构建)
 - [启动](#启动)
@@ -66,7 +67,7 @@ docker run -d --name orbit-console --restart unless-stopped \
   -v /opt/orbit-console/data:/data \
   -e ORBITCONSOLE_PUBLIC_URL=http://<控制机IP>:8080 \
   -e ORBITCONSOLE_ADMIN_PASSWORD='change-me' \
-  ghcr.io/999bug/orbit-console:v0.1.0
+  ghcr.io/999bug/orbit-console:v0.1.1
 ```
 
 - 镜像以 UID/GID `10001`（`orbit`）运行；绑定宿主机目录时必须保证该目录可写，否则 SQLite 无法创建数据库。
@@ -76,9 +77,59 @@ docker run -d --name orbit-console --restart unless-stopped \
 - 也可以改用 Docker 命名卷 `-v orbit-console-data:/data`：无需手动建目录和授权，Linux 下数据位于 `/var/lib/docker/volumes/orbit-console-data/_data`，但路径较深，手动备份不如绑定目录直观。
 - 镜像支持 linux/amd64 与 linux/arm64，包含控制服务、各平台 Agent 与 Kudu Worker JAR。
 - `ORBITCONSOLE_PUBLIC_URL` 必须是目标主机能访问到的控制服务地址；只在本机管理时可以使用 `http://127.0.0.1:8080`。
-- 生产环境固定版本标签（例如 `ghcr.io/999bug/orbit-console:v0.1.0`），不要长期使用 `latest`。
+- 生产环境固定版本标签（例如 `ghcr.io/999bug/orbit-console:v0.1.1`），不要长期使用 `latest`。
 - 未设置 `ORBITCONSOLE_ADMIN_PASSWORD` 时，随机管理员密码见 `docker logs orbit-console`。
 - 容器内默认监听 `0.0.0.0:8080`；需要 HTTPS 时在容器前放置反向代理。
+
+### 更新镜像
+
+数据目录在容器外，更新时只替换容器，不要删除 `/opt/orbit-console/data`。以下命令中的 `v0.1.1` 替换为要升级到的版本标签。
+
+1. 记录当前版本并拉取新镜像：
+
+   ```bash
+   curl -fsS http://127.0.0.1:8080/api/health
+   docker pull ghcr.io/999bug/orbit-console:v0.1.1
+   ```
+
+2. 停止容器后备份数据目录，保证 SQLite 的 WAL 已落盘：
+
+   ```bash
+   docker stop orbit-console
+   sudo mkdir -p /backup
+   sudo tar -C /opt/orbit-console -czf /backup/orbit-console-$(date +%F-%H%M).tar.gz data
+   ```
+
+3. 删除旧容器：
+
+   ```bash
+   docker rm orbit-console
+   ```
+
+   删除容器不会删除宿主机上的 `/opt/orbit-console/data`；如果使用命名卷 `orbit-console-data`，删除容器时不要加 `-v`。
+
+4. 用原来的挂载和 `ORBITCONSOLE_PUBLIC_URL` 启动新容器，只替换镜像标签：
+
+   ```bash
+   docker run -d --name orbit-console --restart unless-stopped \
+     -p 8080:8080 \
+     -v /opt/orbit-console/data:/data \
+     -e ORBITCONSOLE_PUBLIC_URL=http://<控制机IP>:8080 \
+     ghcr.io/999bug/orbit-console:v0.1.1
+   ```
+
+   `ORBITCONSOLE_ADMIN_PASSWORD` 只在数据库没有用户时创建初始管理员，更新时无需重复设置。SELinux 主机仍需给挂载加 `:Z`；Windows/macOS 的 Docker Desktop 需把宿主机路径换成实际目录。
+
+5. 验证版本和数据：
+
+   ```bash
+   curl -fsS http://127.0.0.1:8080/api/health
+   docker logs --tail 50 orbit-console
+   ```
+
+   `/api/health` 返回的 `version` 应变为新版本。登录后检查主机、任务和 Worker 是否正常。
+
+回滚时停止并删除新容器，用旧版本标签和同一数据目录启动。新版本可能已经迁移数据库结构，最稳妥的回滚方式是先恢复第 2 步的备份，再启动旧版本。
 
 ## 获取源码
 
