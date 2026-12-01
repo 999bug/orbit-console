@@ -93,7 +93,7 @@ docker run -d --name orbit-console --restart unless-stopped \
 - Go 1.24+
 - Node.js 22 LTS+ 与 npm
 
-可选 Kudu Worker 构建需要 JDK 17+ 与 Maven。Agent 目标主机为 Linux（systemd、`curl`，安装或修复 ACL 必须具备 `setfacl`）或 Windows 10 及以上。
+可选 Kudu Worker 构建需要 JDK 17+ 与 Maven；运行 Worker 的目标机需要 Java 17 或 21（Java 24+ 不可用）。Agent 目标主机为 Linux（systemd、`curl`，安装或修复 ACL 必须具备 `setfacl`）或 Windows 10 及以上。
 
 完整部署要求见 [部署文档](docs/deployment.md#环境要求)。
 

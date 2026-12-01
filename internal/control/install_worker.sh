@@ -93,14 +93,18 @@ if (( ${#java_candidates[@]} > 0 )); then
     else
       continue
     fi
-    if (( major > JAVA_MAJOR )); then
+    if (( major > 21 )); then
+      continue
+    fi
+    if (( major == 17 || major == 21 )); then
       JAVA_BIN="$candidate"
       JAVA_MAJOR="$major"
+      break
     fi
   done
 fi
-if (( JAVA_MAJOR < 17 )); then
-  echo "Java 17 or newer is required; checked: ${java_candidates[*]:-none}" >&2
+if (( JAVA_MAJOR == 0 )); then
+  echo "Java 17 or 21 is required; Java 24+ is not supported by the Kudu client (Subject.getSubject). Checked: ${java_candidates[*]:-none}" >&2
   exit 2
 fi
 printf 'Using Java %s: %s\n' "$JAVA_MAJOR" "$JAVA_BIN"

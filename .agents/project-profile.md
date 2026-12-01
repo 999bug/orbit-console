@@ -121,6 +121,7 @@ overrides: []
 - `tests/.tmp-control/` 下的 Playwright UI 测试需要先启动控制服务与 Vite 开发服务器（默认 `127.0.0.1:5173`）；`tests/kudu-*.py` 需要真实 Kudu 集群、运行中的控制服务与 `ORBIT_*` 环境变量。两者都不属于默认验证命令。
 - Windows 10+ 目标主机不支持 SSH 一键安装，需在管理员 PowerShell 中用令牌手动安装 Agent。
 - Linux Agent 安装与 ACL 依赖 systemd、curl、setfacl；Kudu Worker 为可选组件，需要 JDK 17 与 Maven。
+- Kudu Worker 运行在 Java 24+ 时会因 Security Manager 被永久禁用而调用 `Subject.getSubject` 失败；安装脚本只接受 Java 17/21，并跳过 24+。
 
 ## 10. 附：从 /init 产物抽取的原文（可选）
 

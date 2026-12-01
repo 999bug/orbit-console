@@ -20,10 +20,12 @@ import (
 func TestInstallWorkerScriptCreatesIsolatedSystemdService(t *testing.T) {
 	script := string(installWorkerScript)
 	for _, expected := range []string{
-		"Java 17 or newer is required",
+		"Java 17 or 21 is required",
+		"Java 24+ is not supported by the Kudu client",
 		"java_candidates=()",
 		"/usr/lib/jvm/*/bin/java /usr/java/*/bin/java /opt/*/bin/java",
-		"if (( major > JAVA_MAJOR ))",
+		"major > 21",
+		"major == 17 || major == 21",
 		"Using Java",
 		"--confirm-changes",
 		"target machine changes require explicit confirmation; re-run with --confirm-changes",
@@ -46,6 +48,11 @@ func TestInstallWorkerScriptCreatesIsolatedSystemdService(t *testing.T) {
 	for _, forbidden := range []string{"apt-get install", "yum install", "dnf install"} {
 		if strings.Contains(script, forbidden) {
 			t.Fatalf("worker installer must not automatically install packages: %q", forbidden)
+		}
+	}
+	for _, forbidden := range []string{"Java 17 or newer is required", "if (( major > JAVA_MAJOR ))"} {
+		if strings.Contains(script, forbidden) {
+			t.Fatalf("worker installer still contains unsupported Java selection logic: %q", forbidden)
 		}
 	}
 	// systemd does not strip quotes from WorkingDirectory, so a quoted value is

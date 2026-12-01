@@ -26,7 +26,7 @@
 | Windows Agent 目标主机 | Windows 10 及以上、管理员 PowerShell |
 | 目录 ACL | `setfacl`，通常由 `acl` 软件包提供 |
 | Kudu Worker 构建机 | JDK 17+、Maven |
-| Kudu Worker 目标主机 | Java 17+、`curl`、systemd |
+| Kudu Worker 目标主机 | Java 17 或 21、`curl`、systemd |
 
 控制服务可运行在 Windows 和 Linux 上。当前构建脚本生成 Windows amd64、Linux amd64 和 Linux arm64 的控制服务与 Agent，不生成 macOS 二进制。
 

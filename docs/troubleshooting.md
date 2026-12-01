@@ -157,7 +157,7 @@ journalctl -u orbit-console-agent -n 100 --no-pager
 
 1. 在控制服务主机运行 `make build-worker`。
 2. 确认默认 `bin/hadoop-worker.jar` 或自定义 `worker-jar` 路径存在且非空。
-3. 确认目标主机具备 Java 17+、`curl` 和 systemd。
+3. 确认目标主机具备 Java 17 或 21、`curl` 和 systemd；Java 24+ 不可用。
 4. 确认目标主机可以访问 `public-url`。
 5. 确认 SSH 账号具备 root 或 sudo 权限。
 6. 查看目标机服务日志：
@@ -170,6 +170,8 @@ journalctl -u orbit-console-worker@<ID> -n 100 --no-pager
 将 `<ID>` 替换为控制台显示的 Worker ID。
 
 如果日志提示 `Unit orbit-console-worker@<ID>.service has a bad unit file setting`，检查 `/etc/systemd/system/orbit-console-worker@.service` 的 `WorkingDirectory=` 是否带引号。systemd 不会去掉该指令值的引号，会把路径开头的 `"` 当作路径内容并判定为相对路径，导致服务无法启动。0.1.1 之前的控制服务会生成带引号的单元文件；升级控制服务后重新部署即可。临时手动修复：去掉 `WorkingDirectory` 值两侧的引号，执行 `systemctl daemon-reload`，再重启对应服务。
+
+如果 Worker 已注册，但 Kudu 操作报 `java.lang.UnsupportedOperationException: getSubject is not supported`，说明目标机正在使用 Java 24+。Java 24 起 Security Manager 被永久禁用，Kudu 客户端依赖的 `Subject.getSubject` 不再可用。请在目标机安装 Java 17 或 21 后重新部署 Worker；安装器会跳过 Java 24+。
 
 ## Worker 重启后离线
 

@@ -32,7 +32,7 @@ JAR 不存在、不是普通文件或为空时，Worker 部署接口返回 `503`
 
 目标主机需要预装：
 
-- Java 17+
+- Java 17 或 21（推荐 17；Java 24+ 不可用）
 - `curl`
 - systemd
 - 可访问控制服务的 `public-url`
@@ -41,7 +41,7 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 
 主机的 Agent 安装包只包含基础 Agent，不含 Kudu 运行时；Kudu Worker 在“Kudu Worker”页面单独安装。
 
-安装脚本会从 `JAVA_HOME`、SSH 环境的 `PATH`、`/usr/lib/jvm`、`/usr/java`、`/opt` 和 `/usr/local/openjdk-*` 中查找可执行的 Java，选择检测到的最高 JDK 17+ 版本写入 Worker 的 systemd 服务。该过程只检测版本，不会修改系统默认 Java 或 `update-alternatives` 配置。
+安装脚本会从 `JAVA_HOME`、SSH 环境的 `PATH`、`/usr/lib/jvm`、`/usr/java`、`/opt` 和 `/usr/local/openjdk-*` 中查找可执行的 Java，并按该顺序选择第一个受支持的 Java 17 或 21 写入 Worker 的 systemd 服务。Java 24+ 已永久移除 Security Manager，Kudu 客户端调用 `Subject.getSubject` 会失败，因此会被跳过；如果只检测到不受支持的版本，安装会直接终止。该过程只检测版本，不会修改系统默认 Java 或 `update-alternatives` 配置。
 
 ### 从主机一键安装（推荐）
 
@@ -183,11 +183,23 @@ journalctl -u orbit-console-worker@<ID> -n 100 --no-pager
 检查：
 
 - 控制服务是否能读取有效 JAR。
-- 目标主机 Java 版本是否至少为 17。
+- 目标主机 Java 版本是否为 17 或 21；Java 24+ 不可用。
 - 目标主机能否访问 `public-url`。
 - SSH 指纹与目标机变更确认是否完成。
 - 注册令牌是否过期或已经使用。
 - `/etc/orbit-console/worker-<ID>.env` 和状态文件权限是否正确。
+
+### Java 24+ 导致 getSubject 错误
+
+现象：Worker 已注册，但 Kudu 页面加载表列表失败，错误包含：
+
+```text
+java.lang.UnsupportedOperationException: getSubject is not supported
+```
+
+原因：Java 24 起 Security Manager 被永久禁用，Kudu 客户端依赖的 `Subject.getSubject` 不再可用。
+
+解决：在目标机安装 Java 17 或 21（例如 `sudo dnf install java-17-openjdk-headless`），然后重新部署 Worker。安装器会选择受支持的版本；如果目标机只有 Java 24+，安装器会直接报错并停止，不会写出不可用的 systemd 服务。
 
 ## 删除与重新部署
 
