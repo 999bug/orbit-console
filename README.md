@@ -2,7 +2,7 @@
   <img src="docs/assets/readme/hero.svg" alt="Orbit Console · 面向 Linux / Windows 主机的受控文件变更控制台" width="100%" />
   <br /><br />
 
-  <a href="https://github.com/999bug/orbit-console/releases/tag/v0.3.1"><img alt="release v0.3.1" src="https://img.shields.io/badge/release-v0.3.1-6366f1?style=flat-square"></a>
+  <a href="https://github.com/999bug/orbit-console/releases/tag/v0.3.2"><img alt="release v0.3.2" src="https://img.shields.io/badge/release-v0.3.2-6366f1?style=flat-square"></a>
   <a href="https://go.dev/"><img alt="Go 1.24+" src="https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white"></a>
   <a href="https://react.dev/"><img alt="React 18" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black"></a>
   <a href="https://www.sqlite.org/"><img alt="Data-SQLite" src="https://img.shields.io/badge/Data-SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white"></a>
@@ -107,7 +107,7 @@ docker run -d --name orbit-console --restart unless-stopped \
   -v /opt/orbit-console/data:/data \
   -e ORBITCONSOLE_PUBLIC_URL=http://<控制机IP>:8080 \
   -e ORBITCONSOLE_ADMIN_PASSWORD='change-me' \
-  ghcr.io/999bug/orbit-console:v0.3.1
+  ghcr.io/999bug/orbit-console:v0.3.2
 ```
 
 <details>
@@ -115,7 +115,7 @@ docker run -d --name orbit-console --restart unless-stopped \
 
 - 镜像以 UID/GID `10001`（`orbit`）运行，宿主机目录必须对该用户可写；`/data` 保存 SQLite 数据库与加密材料，删除容器或更新镜像不会丢失数据。
 - 镜像支持 linux/amd64 与 linux/arm64，包含控制服务与各平台 Agent；四平台 Hadoop Worker JAR 不再内置，首次部署某平台 Worker 时会按需从对应 GitHub Release 下载并缓存到数据目录 `/data/worker-jars`。内网环境可通过 `ORBITCONSOLE_WORKER_JAR_BASE_URL` 指向镜像站点，或把 JAR 挂载到数据目录并配置 `ORBITCONSOLE_WORKER_JAR_DIR`。
-- 生产环境请把 `latest` 换成固定版本标签（例如 `v0.3.1`）；SELinux 主机给挂载加 `:Z`；Windows/macOS 的 Docker Desktop 请把宿主机路径换成实际目录。
+- 生产环境请把 `latest` 换成固定版本标签（例如 `v0.3.2`）；SELinux 主机给挂载加 `:Z`；Windows/macOS 的 Docker Desktop 请把宿主机路径换成实际目录。
 - `ORBITCONSOLE_PUBLIC_URL` 必须是目标主机能访问到的控制服务地址；未设置 `ORBITCONSOLE_ADMIN_PASSWORD` 时，首次启动的随机密码见 `docker logs orbit-console`。
 - 升级时保留数据目录，按 [Docker 更新镜像](docs/deployment.md#更新镜像) 替换版本标签；标准单容器部署也可以使用 [一键更新脚本](docs/deployment.md#一键更新脚本)。数据库表结构迁移在启动时自动执行。
 - 备份直接针对宿主机目录，例如 `rsync -a /opt/orbit-console/data/ /backup/orbit-console/`；恢复时先停止容器，回填目录后再启动。
@@ -219,15 +219,14 @@ ARM64 控制机应将控制服务二进制替换为 `orbit-console-control-linux
 ### 接入第一台主机
 
 1. 登录控制台；Linux 主机先在「主机管理 → SSH 凭据」保存 SSH 用户名、密码和可选的 sudo 密码。
-2. 添加主机，填写已存在的允许根目录（Linux 如 `/srv/data`，Windows 10+ 如 `D:\data`）。
-3. Linux 主机测试 SSH 连接，通过可信渠道核对 SHA256 主机指纹并勾选确认；Windows 主机改用管理员 PowerShell 手动安装（见下方）。
-4. 阅读目标机变更清单并明确同意，然后安装 Agent。
-5. 在主机详情中管理文件、创建变更任务，并在「执行记录」「审计」中查看结果。
+2. 添加主机，填写已存在的允许根目录（Linux 如 `/srv/data`，Windows 10+ 如 `D:\data`）。可使用「一键添加主机」直接完成 SSH 验证、Agent 安装，并可选同时部署 Worker。
+3. Linux 主机在「注册 / 安装 → SSH 一键安装」点击「测试连接并安装 Agent」即可一步完成 SSH 测试与安装；Windows 主机改用管理员 PowerShell 手动安装（见下方）。
+4. 在主机详情中管理文件、创建变更任务，并在「执行记录」「审计」中查看结果。
 
 <details>
 <summary>Linux Agent：前置条件与一键安装</summary>
 
-目标 Linux 主机需要 SSH 账号（root 或 sudo）、systemd、`curl`、已存在的允许根目录，以及自动配置 ACL 时使用的 `setfacl`：
+目标 Linux 主机需要 SSH 账号（root 或 sudo）、systemd、`curl` 和已存在的允许根目录。配置 ACL 需要 `setfacl`，安装脚本检测到缺失时会尝试通过系统包管理器自动安装 `acl`；自动安装失败时再手动执行：
 
 ```bash
 # Debian / Ubuntu
@@ -244,7 +243,7 @@ find -P /path/to/allowed-root -type d \
   -exec setfacl -m d:u:orbit-console:rwx -- {} +
 ```
 
-Agent 以 `orbit-console` 服务账号运行，不跟随目录树中的符号链接，不修改 SSH / 防火墙配置，也不会自动安装系统软件包。未确认指纹或目标机变更时，前端会禁用安装按钮，后端也会拒绝请求。
+Agent 以 `orbit-console` 服务账号运行，不跟随目录树中的符号链接，不修改 SSH / 防火墙配置，也不会自动安装 `acl` 以外的系统软件包。点击安装按钮即确认使用测试返回的主机指纹并同意目标机变更，后端仍会拒绝缺少指纹或变更确认的请求。
 
 安装后：
 
@@ -260,7 +259,7 @@ journalctl -u orbit-console-agent -n 100 --no-pager
 <details>
 <summary>手动安装 Agent（Linux，含注册令牌）</summary>
 
-在控制台「注册 / 安装 → 令牌与手动安装」中获取命令和注册令牌，也可以下载脚本检查后执行：
+在控制台「注册 / 安装 → 手动安装」中点击「生成安装命令与令牌」，也可以下载脚本检查后执行：
 
 ```bash
 curl -fsSL https://console.example.com/install-agent.sh \
@@ -294,7 +293,7 @@ sudo bash /tmp/orbit-console-install-agent.sh \
 Windows 目标主机不使用 SSH、systemd 和 ACL：
 
 1. 添加主机时填写已存在的绝对路径（如 `D:\data`，不能是盘符根目录 `D:\`）。
-2. 在主机详情的「注册 / 安装 → 令牌与手动安装」切换到「Windows 10+ / 管理员 PowerShell」，阅读变更说明、勾选同意并复制命令。
+2. 在主机详情的「注册 / 安装 → 手动安装」点击“生成安装命令与令牌”，切换到「Windows 10+ / 管理员 PowerShell」并复制命令。
 3. 在目标机以管理员身份打开 PowerShell 执行。命令包含一次性注册令牌，请勿转发。
 
 安装脚本会下载 `orbit-console-agent-windows-amd64.exe` 到 `%ProgramData%\orbit-console-agent\bin`，写入 `start-agent.cmd`，注册 `OrbitConsoleAgent` 计划任务并以 SYSTEM 身份开机启动，日志写入 `%ProgramData%\orbit-console-agent\agent.log`。通常 1～2 分钟后主机显示 `online` 与 `os=windows`。
@@ -424,10 +423,10 @@ orbit-console/
 
 ## 📦 版本与发布
 
-当前版本 **v0.3.1** — [Release Notes](https://github.com/999bug/orbit-console/releases/tag/v0.3.1)。项目仍处于 **0.x** 阶段，API 路径与数据结构可能调整。
+当前版本 **v0.3.2** — [Release Notes](https://github.com/999bug/orbit-console/releases/tag/v0.3.2)。项目仍处于 **0.x** 阶段，API 路径与数据结构可能调整。
 
 - 发布通过 GitHub Actions 手动触发：测试 → 构建 → 打包 / 镜像 → 发布，产物包括 Windows amd64、Linux amd64 / arm64 发布包、四平台 `hadoop-worker_<版本>_<platform>.jar`、`SHA256SUMS` 与多架构容器镜像。
-- 容器镜像：`ghcr.io/999bug/orbit-console:v0.3.1`，支持 linux/amd64 与 linux/arm64；非预发布版本会同步更新 `latest`。
+- 容器镜像：`ghcr.io/999bug/orbit-console:v0.3.2`，支持 linux/amd64 与 linux/arm64；非预发布版本会同步更新 `latest`。
 - Windows 二进制未签名，首次运行会出现 SmartScreen 提示；首次推送镜像后，需在仓库 Packages 页面把包可见性设为 Public，匿名 `docker pull` 才能成功。
 - 发布包不包含真实配置或凭据，只包含 `configs/orbit-console.env.example`；下载后可用 `sha256sum -c SHA256SUMS` 校验。
 - 发布细节、产物校验与回滚见 [发布流程](docs/release.md)。

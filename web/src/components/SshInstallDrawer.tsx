@@ -1,16 +1,14 @@
 import { CheckCircleTwoTone, CopyOutlined, SafetyCertificateOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Descriptions, Drawer, Form, Input, Select, Space, Tabs, Typography } from 'antd';
+import { Alert, Button, Descriptions, Drawer, Form, Input, Select, Space, Tabs, Typography } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { copyText } from '@/lib/clipboard';
 import { isWindowsPath } from '@/lib/format';
 import { App } from 'antd';
-import type { QuickAddInstallDraft } from '@/components/QuickAddHostModal';
 import type { Host, InstallCommand, PermissionRepairInput, ProvisionInput, SSHCredential, SSHConnection, SSHTestResult } from '@/types';
 
 interface SshInstallDrawerProps {
   host?: Host;
-  draft?: QuickAddInstallDraft;
   onClose: () => void;
   onProvisioned?: () => void;
 }
@@ -30,18 +28,17 @@ function psQuote(value: string): string {
 
 export function SshInstallDrawer(props: SshInstallDrawerProps) {
   if (!props.host) return null;
-  return <SshInstallContent key={`${props.host.id}-${props.draft?.credentialId ?? 'manual'}`} {...props} host={props.host} />;
+  return <SshInstallContent key={props.host.id} {...props} host={props.host} />;
 }
 
-function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDrawerProps & { host: Host }) {
+function SshInstallContent({ host, onClose, onProvisioned }: Omit<SshInstallDrawerProps, 'host'> & { host: Host }) {
   const { message } = App.useApp();
-  const [form] = Form.useForm();
+  const [form] = Form.useForm<SSHFormValues>();
   const [serverUrl, setServerUrl] = useState(window.location.origin);
-  const [testing, setTesting] = useState(false);
-  const [provisioning, setProvisioning] = useState(false);
-  const [repairing, setRepairing] = useState(false);
+  const [busy, setBusy] = useState<'install' | 'repair' | null>(null);
   const [testResult, setTestResult] = useState<SSHTestResult>();
   const [fingerprint, setFingerprint] = useState('');
+  const [actionError, setActionError] = useState<string>();
   const [installInfo, setInstallInfo] = useState<InstallCommand>();
   const [installLoading, setInstallLoading] = useState(false);
   const [installError, setInstallError] = useState<string>();
@@ -51,23 +48,17 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
   const [credentials, setCredentials] = useState<SSHCredential[]>([]);
   const [credentialsLoading, setCredentialsLoading] = useState(false);
   const [credentialsError, setCredentialsError] = useState<string>();
-  const [fingerprintConfirmed, setFingerprintConfirmed] = useState(false);
-  const [installChangesConfirmed, setInstallChangesConfirmed] = useState(false);
-  const [repairChangesConfirmed, setRepairChangesConfirmed] = useState(false);
   const selectedCredentialValue = Form.useWatch('credential_id', form);
   const selectedCredentialId = typeof selectedCredentialValue === 'number' ? selectedCredentialValue : undefined;
-  const installRoot = Form.useWatch('install_root', form) || '/usr/local';
+  const installRoot = Form.useWatch('install_root', form) || '/opt/orbit-console';
 
   const resetVerification = () => {
     setTestResult(undefined);
     setFingerprint('');
-    setFingerprintConfirmed(false);
-    setInstallChangesConfirmed(false);
-    setRepairChangesConfirmed(false);
+    setActionError(undefined);
   };
 
   const loadInstallCommand = useCallback(async () => {
-    if (!installChangesConfirmed) return;
     setInstallLoading(true);
     setInstallError(undefined);
     try {
@@ -79,37 +70,14 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
     } finally {
       setInstallLoading(false);
     }
-  }, [host.id, installChangesConfirmed]);
-
-  useEffect(() => {
-    setServerUrl(window.location.origin);
-    setTestResult(draft?.testResult);
-    setFingerprint(draft?.testResult.fingerprint ?? '');
-    setFingerprintConfirmed(false);
-    setInstallChangesConfirmed(false);
-    setRepairChangesConfirmed(false);
-    setInstallInfo(undefined);
-    setActiveTab(windowsHost ? 'manual' : 'ssh');
-    setManualOS(windowsHost ? 'windows' : 'linux');
-    form.resetFields();
-  }, [host.id, windowsHost, draft, form]);
-
-  useEffect(() => {
-    if (activeTab === 'manual' && installChangesConfirmed && !installInfo) void loadInstallCommand();
-  }, [activeTab, installChangesConfirmed, installInfo, loadInstallCommand]);
+  }, [host.id]);
 
   useEffect(() => {
     const controller = new AbortController();
     setCredentialsLoading(true);
     setCredentialsError(undefined);
     api.sshCredentials(controller.signal)
-      .then((items) => {
-        setCredentials(items);
-        if (draft) {
-          const credential = items.find((item) => item.id === draft.credentialId);
-          form.setFieldsValue({ credential_id: draft.credentialId, username: credential?.username ?? '', port: draft.port });
-        }
-      })
+      .then(setCredentials)
       .catch((reason: unknown) => {
         if (!(reason instanceof DOMException && reason.name === 'AbortError')) setCredentialsError(reason instanceof Error ? reason.message : 'SSH 凭据加载失败');
       })
@@ -117,7 +85,7 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
         if (!controller.signal.aborted) setCredentialsLoading(false);
       });
     return () => controller.abort();
-  }, [draft, form]);
+  }, []);
 
   const token = installInfo?.token ?? host.enrollment_token;
   const normalizedServer = serverUrl.replace(/\/$/, '');
@@ -130,138 +98,88 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
     ? `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing -Uri ${psQuote(`${normalizedServer}/install-agent.ps1`)}))) -ConfirmChanges -Server ${psQuote(normalizedServer)} -Token ${psQuote(token)}${windowsRootArgs}"`
     : '';
 
-  const testConnection = async () => {
-    let values: SSHFormValues;
-    try {
-      values = await form.validateFields(selectedCredentialId
-        ? ['address', 'port']
-        : ['address', 'port', 'username', 'password', 'private_key']);
-    } catch {
-      return;
-    }
-    if (!selectedCredentialId && !values.password && !values.private_key?.trim()) {
-      message.warning('请选择已保存凭据，或输入密码 / 私钥。');
-      return;
-    }
-    setTesting(true);
-    resetVerification();
-    try {
-      const connection: SSHConnection = {
-        credential_id: selectedCredentialId,
-        address: values.address.trim(),
-        port: Number(values.port),
-        username: values.username?.trim() ?? '',
-        password: selectedCredentialId ? '' : values.password ?? '',
-        private_key: selectedCredentialId ? '' : values.private_key?.trim() ?? '',
-        private_key_passphrase: selectedCredentialId ? '' : values.private_key_passphrase ?? '',
-      };
-      const result = await api.sshTest(host.id, connection);
-      setTestResult(result);
-      setFingerprint(result.fingerprint ?? '');
-      message.success('SSH 连接成功，请核对主机指纹后安装。');
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : 'SSH 测试失败');
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  const provision = async () => {
+  const readConnection = async (): Promise<{ values: SSHFormValues; connection: SSHConnection } | undefined> => {
     let values: SSHFormValues;
     try {
       values = await form.validateFields();
     } catch {
-      return;
-    }
-    if (!fingerprint) {
-      message.warning('请先完成 SSH 测试并确认指纹。');
-      return;
+      return undefined;
     }
     if (!selectedCredentialId && !values.password && !values.private_key?.trim()) {
       message.warning('请选择已保存凭据，或输入密码 / 私钥。');
-      return;
+      return undefined;
     }
-    if (!fingerprintConfirmed) {
-      message.warning('请先核对并勾选确认主机指纹。');
-      return;
-    }
-    if (!installChangesConfirmed) {
-      message.warning('请先阅读并同意目标机配置变更。');
-      return;
-    }
-    setProvisioning(true);
-    try {
-      const input: ProvisionInput = {
+    return {
+      values,
+      connection: {
         credential_id: selectedCredentialId,
         address: values.address.trim(),
         port: Number(values.port),
-        username: values.username?.trim() ?? '',
+        username: selectedCredentialId ? '' : values.username?.trim() ?? '',
         password: selectedCredentialId ? '' : values.password ?? '',
         private_key: selectedCredentialId ? '' : values.private_key?.trim() ?? '',
         private_key_passphrase: selectedCredentialId ? '' : values.private_key_passphrase ?? '',
-        fingerprint,
-        sudo_password: selectedCredentialId ? '' : values.sudo_password ?? '',
-        install_root: values.install_root.trim(),
+      },
+    };
+  };
+
+  const runSSHTest = async (connection: SSHConnection): Promise<SSHTestResult> => {
+    const result = await api.sshTest(host.id, connection);
+    if (!result.fingerprint) throw new Error('SSH 测试未返回主机指纹');
+    setTestResult(result);
+    setFingerprint(result.fingerprint);
+    return result;
+  };
+
+  const installAgent = async () => {
+    setBusy('install');
+    setActionError(undefined);
+    try {
+      const prepared = await readConnection();
+      if (!prepared) return;
+      const result = await runSSHTest(prepared.connection);
+      const input: ProvisionInput = {
+        ...prepared.connection,
+        fingerprint: result.fingerprint,
+        sudo_password: selectedCredentialId ? '' : prepared.values.sudo_password ?? '',
+        install_root: prepared.values.install_root.trim(),
         changes_confirmed: true,
       };
       await api.provision(host.id, input);
-      message.success('安装指令已下发，主机上线后会自动同步状态。');
-      setInstallChangesConfirmed(false);
+      message.success('Agent 安装指令已下发，主机上线后会自动同步状态。');
       form.setFieldsValue({ password: '', private_key: '', sudo_password: '' });
       onProvisioned?.();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '一键安装失败');
+      const text = error instanceof Error ? error.message : '一键安装失败';
+      setActionError(text);
+      message.error(text);
     } finally {
-      setProvisioning(false);
+      setBusy(null);
     }
   };
 
   const repairPermissions = async () => {
-    let values: SSHFormValues;
+    setBusy('repair');
+    setActionError(undefined);
     try {
-      values = await form.validateFields();
-    } catch {
-      return;
-    }
-    if (!fingerprint) {
-      message.warning('请先完成 SSH 测试并确认指纹。');
-      return;
-    }
-    if (!selectedCredentialId && !values.password && !values.private_key?.trim()) {
-      message.warning('请选择已保存凭据，或输入密码 / 私钥。');
-      return;
-    }
-    if (!fingerprintConfirmed) {
-      message.warning('请先核对并勾选确认主机指纹。');
-      return;
-    }
-    if (!repairChangesConfirmed) {
-      message.warning('请先阅读并同意目录 ACL 变更。');
-      return;
-    }
-    setRepairing(true);
-    try {
+      const prepared = await readConnection();
+      if (!prepared) return;
+      const result = testResult && fingerprint ? testResult : await runSSHTest(prepared.connection);
       const input: PermissionRepairInput = {
-        credential_id: selectedCredentialId,
-        address: values.address.trim(),
-        port: Number(values.port),
-        username: values.username?.trim() ?? '',
-        password: selectedCredentialId ? '' : values.password ?? '',
-        private_key: selectedCredentialId ? '' : values.private_key?.trim() ?? '',
-        private_key_passphrase: selectedCredentialId ? '' : values.private_key_passphrase ?? '',
-        fingerprint,
-        sudo_password: selectedCredentialId ? '' : values.sudo_password ?? '',
+        ...prepared.connection,
+        fingerprint: result.fingerprint,
+        sudo_password: selectedCredentialId ? '' : prepared.values.sudo_password ?? '',
         changes_confirmed: true,
       };
       await api.repairPermissions(host.id, input);
       message.success('目录权限已修复，可返回文件页刷新。');
-      setRepairChangesConfirmed(false);
-      form.setFieldsValue({ password: '', private_key: '', sudo_password: '' });
       onProvisioned?.();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '目录权限修复失败');
+      const text = error instanceof Error ? error.message : '目录权限修复失败';
+      setActionError(text);
+      message.error(text);
     } finally {
-      setRepairing(false);
+      setBusy(null);
     }
   };
 
@@ -285,9 +203,9 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
       form={form}
       layout="vertical"
       initialValues={{
-        credential_id: draft?.credentialId ?? 'manual',
-        address: draft?.address ?? host.hostname ?? '',
-        port: draft?.port ?? 22,
+        credential_id: 'manual',
+        address: host.hostname ?? '',
+        port: 22,
         username: 'root',
         password: '',
         private_key: '',
@@ -295,9 +213,10 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
         sudo_password: '',
         install_root: '/opt/orbit-console',
       }}
+      onValuesChange={resetVerification}
       className="ssh-form"
     >
-      <Form.Item name="credential_id" label="认证方式" extra="选择已保存凭据时无需再次输入密码，也可切换为手动输入。">
+      <Form.Item name="credential_id" label="认证方式" extra="可直接填写密码或私钥，也可选择已保存凭据。">
         <Select
           loading={credentialsLoading}
           onChange={selectCredential}
@@ -308,16 +227,15 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
         />
       </Form.Item>
       {credentialsError && <Alert className="section-gap-small" type="warning" showIcon message="已保存凭据加载失败" description={credentialsError} />}
-      {draft && <Alert className="section-gap-small" type="success" showIcon message="已使用一键添加时验证的 SSH 信息" description="请核对下方主机指纹并勾选确认，控制服务才会通过 SSH 安装 Agent。" />}
       <div className="form-grid two-columns">
         <Form.Item name="address" label="SSH 地址" rules={[{ required: true, message: '请输入 IP 或域名' }]}>
-          <Input placeholder="192.168.1.10" onChange={resetVerification} />
+          <Input placeholder="192.168.1.10" />
         </Form.Item>
         <Form.Item name="port" label="端口" rules={[{ required: true }]}>
-          <Input type="number" min={1} max={65535} onChange={resetVerification} />
+          <Input type="number" min={1} max={65535} />
         </Form.Item>
         <Form.Item name="username" label="用户名" rules={[{ required: true, message: '请输入 SSH 用户名' }]}>
-          <Input placeholder="root" disabled={Boolean(selectedCredentialId)} onChange={resetVerification} />
+          <Input placeholder="root" disabled={Boolean(selectedCredentialId)} />
         </Form.Item>
         <Form.Item name="sudo_password" label="sudo 密码" extra={selectedCredentialId ? '使用凭据中保存的 sudo 密码' : '免密 sudo 可留空'}>
           <Input.Password placeholder="可选" autoComplete="new-password" disabled={Boolean(selectedCredentialId)} />
@@ -326,11 +244,11 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
           <Input.Password placeholder="与私钥二选一" autoComplete="new-password" disabled={Boolean(selectedCredentialId)} />
         </Form.Item>
         <Form.Item name="install_root" label="安装目录" rules={[{ required: true, message: '请输入安装目录' }]}>
-          <Input placeholder="/opt/orbit-console" onChange={() => setInstallChangesConfirmed(false)} />
+          <Input placeholder="/opt/orbit-console" />
         </Form.Item>
       </div>
       <Form.Item name="private_key" label="SSH 私钥" extra="粘贴 PEM 格式私钥；使用私钥时无需填写密码。">
-        <Input.TextArea rows={4} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" className="mono" disabled={Boolean(selectedCredentialId)} onChange={resetVerification} />
+        <Input.TextArea rows={3} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" className="mono" disabled={Boolean(selectedCredentialId)} />
       </Form.Item>
       <Form.Item name="private_key_passphrase" label="私钥口令">
         <Input.Password placeholder="私钥已加密时填写" autoComplete="new-password" disabled={Boolean(selectedCredentialId)} />
@@ -354,11 +272,7 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
           }
         />
       )}
-      {testResult && (
-        <Checkbox className="section-gap" checked={fingerprintConfirmed} onChange={(event) => setFingerprintConfirmed(event.target.checked)}>
-          我已通过可信渠道核对上述主机指纹，确认安装到目标主机
-        </Checkbox>
-      )}
+      {actionError && <Alert className="section-gap" type="error" showIcon message="操作未完成" description={actionError} />}
       <Alert
         className="section-gap"
         type="warning"
@@ -366,39 +280,22 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
         message="安装 Agent 将修改目标机"
         description={
           <div>
-            <div>创建 orbit-console 系统用户和用户组，以及 /var/lib/orbit-console-agent 目录。</div>
-            <div>对允许目录递归添加 ACL：<Typography.Text code>u:orbit-console:rwX</Typography.Text>，并为目录添加默认 ACL。</div>
-            <div>允许目录：<Typography.Text code>{host.allowed_roots.join('、')}</Typography.Text></div>
-            <div>安装二进制到 <Typography.Text code>{installRoot}/bin/orbit-console-agent</Typography.Text>，写入并启用 <Typography.Text code>orbit-console-agent</Typography.Text> systemd 服务。</div>
-            <div>不会跟随符号链接，不会修改 SSH 或防火墙配置。</div>
+            <div>创建 <Typography.Text code>orbit-console</Typography.Text> 系统用户；为允许目录 <Typography.Text code>{host.allowed_roots.join('、')}</Typography.Text> 配置 ACL（缺少 <Typography.Text code>setfacl</Typography.Text> 时自动安装 acl 包）。</div>
+            <div>安装 Agent 到 <Typography.Text code>{installRoot}/bin/orbit-console-agent</Typography.Text> 并启用 <Typography.Text code>orbit-console-agent</Typography.Text> systemd 服务。</div>
           </div>
         }
       />
-      <Checkbox className="section-gap-small" checked={installChangesConfirmed} onChange={(event) => setInstallChangesConfirmed(event.target.checked)}>
-        我已阅读并同意上述目标机配置变更
-      </Checkbox>
-      <Alert
-        className="section-gap"
-        type="warning"
-        showIcon
-        message="修复目录权限将修改目标机"
-        description={`仅对允许目录递归添加或更新 orbit-console 的访问 ACL 和目录默认 ACL：${host.allowed_roots.join('、')}。不会重装 Agent，也不会修改 systemd 服务。`}
-      />
-      <Checkbox className="section-gap-small" checked={repairChangesConfirmed} onChange={(event) => setRepairChangesConfirmed(event.target.checked)}>
-        我已阅读并同意上述目录 ACL 变更
-      </Checkbox>
       <Space wrap>
-        <Button icon={<SafetyCertificateOutlined />} onClick={testConnection} loading={testing}>{draft ? '重新测试连接' : '测试连接并获取指纹'}</Button>
-        <Button type="primary" icon={<ThunderboltOutlined />} onClick={provision} loading={provisioning} disabled={!fingerprint || !fingerprintConfirmed || !installChangesConfirmed}>确认指纹并一键安装</Button>
-        <Button icon={<SafetyCertificateOutlined />} onClick={repairPermissions} loading={repairing} disabled={!fingerprint || !fingerprintConfirmed || !repairChangesConfirmed}>修复目录权限</Button>
+        <Button type="primary" icon={<ThunderboltOutlined />} onClick={() => void installAgent()} loading={busy === 'install'} disabled={busy === 'repair'}>
+          {host.agent_enrolled ? '测试连接并重新安装 Agent' : '测试连接并安装 Agent'}
+        </Button>
+        <Button icon={<SafetyCertificateOutlined />} onClick={() => void repairPermissions()} loading={busy === 'repair'} disabled={busy === 'install'}>
+          仅修复目录权限
+        </Button>
       </Space>
-      <Alert
-        className="section-gap"
-        type="info"
-        showIcon
-        message="安全提示"
-        description="请通过可信渠道核对指纹。安装命令将通过 SSH 在目标主机执行，凭据仅提交给控制服务。"
-      />
+      <Typography.Paragraph type="secondary" className="form-tip">
+        点击安装即确认使用测试返回的主机指纹并同意上述目标机变更；仅修复目录权限只更新允许目录 ACL，不重装 Agent。
+      </Typography.Paragraph>
     </Form>
   );
 
@@ -416,32 +313,27 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
           </div>
         ) : (
           <div>
-            <div>命令会创建 orbit-console 系统用户和目录，对允许目录递归添加 ACL，并安装、启用 systemd 服务。</div>
+            <div>命令会创建 orbit-console 系统用户和目录，对允许目录递归添加 ACL（缺少 setfacl 时自动安装 acl 包），并安装、启用 systemd 服务。</div>
             <div>允许目录：<Typography.Text code>{host.allowed_roots.join('、')}</Typography.Text></div>
             <div>默认安装目录：<Typography.Text code>/usr/local/bin/orbit-console-agent</Typography.Text></div>
           </div>
         )}
       />
-      <Checkbox
-        checked={installChangesConfirmed}
-        onChange={(event) => {
-          setInstallChangesConfirmed(event.target.checked);
-          if (!event.target.checked) {
-            setInstallInfo(undefined);
-            setInstallError(undefined);
-          }
-        }}
-      >
-        我已阅读并同意上述目标机配置变更
-      </Checkbox>
-      {!installChangesConfirmed ? (
-        <Alert type="info" showIcon message="确认后才会生成注册令牌和安装命令" description="未确认时不会创建令牌，也不会显示可执行的安装命令。" />
-      ) : installLoading ? (
-        <Alert type="info" showIcon message="正在获取一次性注册令牌…" />
-      ) : installError ? (
-        <Alert type="error" showIcon message="注册令牌加载失败" description={installError} action={<Button onClick={() => void loadInstallCommand()}>重试</Button>} />
+      {!installInfo ? (
+        installLoading ? (
+          <Alert type="info" showIcon message="正在生成安装命令与一次性注册令牌…" />
+        ) : installError ? (
+          <Alert type="error" showIcon message="注册令牌加载失败" description={installError} action={<Button onClick={() => void loadInstallCommand()}>重试</Button>} />
+        ) : (
+          <Space direction="vertical" size="small">
+            <Button type="primary" icon={<ThunderboltOutlined />} loading={installLoading} onClick={() => void loadInstallCommand()}>
+              生成安装命令与令牌
+            </Button>
+            <Typography.Text type="secondary" className="tiny-text">生成后即可复制命令到目标主机执行；每次刷新令牌旧令牌会失效。</Typography.Text>
+          </Space>
+        )
       ) : !token ? (
-        <Alert type="warning" showIcon message="注册令牌不可用" description="请重试获取注册令牌，或使用 SSH 一键安装。" />
+        <Alert type="warning" showIcon message="注册令牌不可用" description="请重试生成令牌，或使用 SSH 一键安装。" />
       ) : (
         <>
           <Alert type="warning" showIcon message="请妥善保存注册令牌" description="该令牌用于 Agent 注册，具有一次性使用限制，请勿在公开渠道传播。" />
@@ -454,11 +346,7 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
             <Form.Item label="控制服务地址" extra="请填写目标主机可以访问的地址，默认使用当前页面地址。">
               <Input
                 value={serverUrl}
-                onChange={(event) => {
-                  setServerUrl(event.target.value);
-                  setInstallChangesConfirmed(false);
-                  setInstallInfo(undefined);
-                }}
+                onChange={(event) => setServerUrl(event.target.value)}
                 placeholder="https://control.example.com"
               />
             </Form.Item>
@@ -513,10 +401,16 @@ function SshInstallContent({ host, draft, onClose, onProvisioned }: SshInstallDr
       onClose={onClose}
       width="min(760px, 95vw)"
     >
-      <Tabs activeKey={activeTab} onChange={(key) => setActiveTab(key === 'manual' ? 'manual' : 'ssh')} items={[
-        { key: 'manual', label: '令牌与手动安装', children: manualTab, forceRender: true },
-        ...(windowsHost ? [] : [{ key: 'ssh', label: 'SSH 测试与安装', children: connectionTab, forceRender: true }]),
-      ]} />
+      <Tabs
+        activeKey={activeTab}
+        onChange={(key) => setActiveTab(key === 'manual' ? 'manual' : 'ssh')}
+        items={windowsHost ? [
+          { key: 'manual', label: '手动安装', children: manualTab, forceRender: true },
+        ] : [
+          { key: 'ssh', label: 'SSH 一键安装', children: connectionTab, forceRender: true },
+          { key: 'manual', label: '手动安装', children: manualTab, forceRender: true },
+        ]}
+      />
     </Drawer>
   );
 }

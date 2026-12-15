@@ -317,6 +317,8 @@ export interface Worker {
   platform?: string;
   install_state?: string;
   install_error?: string;
+  install_progress?: number;
+  install_message?: string;
   capabilities: string[];
   status: string;
   last_seen_at: string;

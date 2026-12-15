@@ -1,5 +1,5 @@
 import { CloudDownloadOutlined, DeploymentUnitOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Modal, Progress, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
@@ -127,10 +127,24 @@ export function HostWorkerInstallModal({ open, onClose, onInstalled }: HostWorke
         switch (state?.kind) {
           case 'installed':
             return <Tag color="green">已安装「{state.worker.name}」</Tag>;
-          case 'installing':
-            return <Tag color="processing">后台安装中</Tag>;
+          case 'installing': {
+            const progress = Math.max(0, Math.min(100, state.worker.install_progress ?? 0));
+            return (
+              <Space direction="vertical" size={2} className="full-width">
+                <Tag color="processing">后台安装中 {progress}%</Tag>
+                <Progress percent={progress} size="small" showInfo={false} status="active" />
+                <Typography.Text type="secondary" className="tiny-text worker-install-message">
+                  {state.worker.install_message || '正在部署 Worker…'}
+                </Typography.Text>
+              </Space>
+            );
+          }
           case 'failed':
-            return <Tag color="red">安装失败（可重试）</Tag>;
+            return (
+              <Tooltip title={state.worker.install_error || '安装失败，可重试'}>
+                <Tag color="red">安装失败（可重试）</Tag>
+              </Tooltip>
+            );
           case 'ready':
             return <Tag color="blue">可一键安装</Tag>;
           case 'windows':

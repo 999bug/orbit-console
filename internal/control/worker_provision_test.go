@@ -142,6 +142,7 @@ func TestGenericSSHTestRequiresAdminAndReturnsFingerprint(t *testing.T) {
 func TestProvisionWorkerDeploysRegistersAndAuditsWithoutSecrets(t *testing.T) {
 	sshServer := newCommandSSHServer(t)
 	server, base, admin := newOptimizationServer(t)
+	server.cfg.Version = "v0.3.2"
 	credential := createPermissionTestCredential(t, base, admin, sshServer.port, "saved-sudo")
 	worker := createProvisionTestWorker(t, base, admin, "auto-worker")
 	jar := filepath.Join(t.TempDir(), "hadoop-worker.jar")
@@ -216,14 +217,14 @@ func TestProvisionWorkerDeploysRegistersAndAuditsWithoutSecrets(t *testing.T) {
 		"--name 'auto-worker'",
 		fmt.Sprintf("--worker-id %d", worker.ID),
 		"--install-root '/opt/orbit workers'",
-		"--worker-version '",
+		"--worker-version 'v0.3.2'",
 	} {
 		if !strings.Contains(command, expected) {
 			t.Fatalf("provision command missing %q: %s", expected, command)
 		}
 	}
-	if !regexp.MustCompile(`--worker-version '\d{8}\.\d{4}-[0-9a-f]{8}'`).MatchString(command) {
-		t.Fatalf("worker command missing artifact version stamp: %s", command)
+	if regexp.MustCompile(`--worker-version '\d{8}\.\d{4}-[0-9a-f]{8}'`).MatchString(command) {
+		t.Fatalf("worker command still uses timestamp version: %s", command)
 	}
 	for _, forbidden := range []string{"saved-password", "saved-sudo"} {
 		if strings.Contains(command, forbidden) {
@@ -242,6 +243,9 @@ func TestProvisionWorkerDeploysRegistersAndAuditsWithoutSecrets(t *testing.T) {
 	provisioned = result.Worker
 	if !result.OK || !provisioned.Enrolled || provisioned.Status != "online" {
 		t.Fatalf("unexpected provision result: %s", body)
+	}
+	if provisioned.InstallState != "installed" || provisioned.InstallProgress != 100 || !strings.Contains(provisioned.InstallMessage, "部署完成") {
+		t.Fatalf("unexpected provision progress: state=%q progress=%d message=%q", provisioned.InstallState, provisioned.InstallProgress, provisioned.InstallMessage)
 	}
 	if len(provisioned.Capabilities) != 4 || !workerHasCapability(provisioned, "hdfs") || !workerHasCapability(provisioned, "hbase") {
 		t.Fatalf("provision must synchronize all worker capabilities: %+v", provisioned.Capabilities)
@@ -360,6 +364,7 @@ func createProvisionTestWorker(t *testing.T, base string, admin *http.Client, na
 func TestProvisionHostWorkerUsesSavedSSHInfoAndLinksWorker(t *testing.T) {
 	sshServer := newCommandSSHServer(t)
 	server, base, admin := newOptimizationServer(t)
+	server.cfg.Version = "v0.3.2"
 	host := createPermissionTestHost(t, base, admin)
 	credential := createPermissionTestCredential(t, base, admin, sshServer.port, "saved-sudo")
 	jar := filepath.Join(t.TempDir(), "hadoop-worker.jar")
@@ -429,14 +434,11 @@ func TestProvisionHostWorkerUsesSavedSSHInfoAndLinksWorker(t *testing.T) {
 		fmt.Sprintf("--worker-id %d", result.Worker.ID),
 		`--name 'permission-host'`,
 		"--install-root '/opt/orbit-console'",
-		"--worker-version '",
+		"--worker-version 'v0.3.2'",
 	} {
 		if !strings.Contains(command, expected) {
 			t.Fatalf("host worker command missing %q: %s", expected, command)
 		}
-	}
-	if !regexp.MustCompile(`--worker-version '\d{8}\.\d{4}-[0-9a-f]{8}'`).MatchString(command) {
-		t.Fatalf("worker command missing artifact version stamp: %s", command)
 	}
 	for _, forbidden := range []string{"saved-password", "saved-sudo"} {
 		if strings.Contains(command, forbidden) {
@@ -444,7 +446,7 @@ func TestProvisionHostWorkerUsesSavedSSHInfoAndLinksWorker(t *testing.T) {
 		}
 	}
 	installed := waitHostWorkerInstallState(t, server, result.Worker.ID, "installed")
-	if !installed.Enrolled || installed.Status != "online" || installed.InstallError != "" {
+	if !installed.Enrolled || installed.Status != "online" || installed.InstallError != "" || installed.InstallProgress != 100 || !strings.Contains(installed.InstallMessage, "部署完成") {
 		t.Fatalf("unexpected installed worker: %+v", installed)
 	}
 	var auditDetail string

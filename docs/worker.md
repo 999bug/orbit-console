@@ -60,11 +60,13 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 2. 也可以先通过 SSH 安装 Agent，再到“Worker 管理”点击“部署 Worker”：选择 Linux 主机和平台即可。手动机器添加时保存的 SSH 密码会自动记为可复用凭据，供后续升级、日志和重新部署使用。
 3. 控制服务复用已保存的 SSH 凭据和指纹，自动创建或复用与该主机关联的 Worker 记录并同步全部能力，轮换注册令牌后执行安装脚本。
 
-安装请求提交后立即返回，SSH 安装和注册等待在后台执行，不阻塞页面。Worker 列表会显示“后台安装中”；成功后可正常使用，失败时显示“安装失败”并保留脱敏后的错误信息，可重试。Worker 列表每行提供“日志”按钮，通过主机已保存的 SSH 信息读取最近 `journalctl -u orbit-console-worker@<ID>` 输出。
+点击“测试连接并部署”/“测试连接并重新部署”会一次完成 SSH 验证与部署提交，无需额外确认点击。手动添加 Worker 的部署请求会同步等待安装完成，并在弹窗内实时显示部署进度；主机部署和 Worker 列表每 1 秒刷新一次进度。进度包含百分比和当前阶段，例如：准备 Worker JAR、按需下载 JAR（显示已下载/总大小）、连接目标主机、目标主机下载 JAR 并执行安装脚本（显示已耗时）、等待 Worker 注册、部署完成。Worker 记录通过 `install_state`、`install_progress`、`install_message`、`install_error` 对外提供这些状态。
 
-安装成功后 Worker 名称默认取主机名称，并记录 `host_id` 关联。对已安装的主机再次执行会复用同一条 Worker 记录并重新部署；已有手动添加的 Worker 记录仍可在列表中点击“重新部署”补充 SSH 信息。
+安装脚本的 SSH 执行超时为 20 分钟，用于适配大 JAR（约 200 MB）跨慢速网络传输；等待注册最多 60 秒。控制面只会把轮换令牌后的新注册视为本次部署成功，避免已有 Worker 的旧心跳造成误判；如果 SSH 会话异常断开但 Worker 已使用本次令牌完成注册，也会按安装成功处理。失败时保留脱敏后的错误信息和最后的阶段，可重试。Worker 列表每行提供“日志”按钮，通过主机已保存的 SSH 信息读取最近 `journalctl -u orbit-console-worker@<ID>` 输出。
 
-未同时确认指纹和目标机变更时，前端不会启用部署按钮，后端也会拒绝请求。
+安装成功后 Worker 名称默认取主机名称，并记录 `host_id` 关联。对已安装的主机再次执行会复用同一条 Worker 记录并重新部署；已有手动添加的 Worker 记录仍可在列表中点击“一键部署”/“重新部署”补充 SSH 信息。
+
+点击部署按钮即表示确认使用测试返回的主机指纹并同意目标机变更；后端仍会拒绝缺少指纹或变更确认的 API 请求。
 
 ## 目标机变更
 
@@ -94,7 +96,7 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 
 普通重启会加载已保存的 Worker 令牌，不再次消耗注册令牌。
 
-安装脚本会把 Worker 包版本写入 `/etc/orbit-console/worker-<ID>.env` 的 `ORBIT_WORKER_VERSION`（JAR 修改时间加文件指纹）。Worker 注册和心跳上报该版本，Kudu Worker 列表与 Kudu 工作台据此显示正在运行的 Worker 包版本。旧版本安装的 Worker 需要重新部署一次才能显示。
+安装脚本会把控制服务版本写入 `/etc/orbit-console/worker-<ID>.env` 的 `ORBIT_WORKER_VERSION`，使 Worker 版本与控制台版本保持一致（例如 `v0.3.2`）。Worker 注册和心跳上报该版本，Kudu Worker 列表与 Kudu 工作台据此显示正在运行的 Worker 版本。旧版本安装的 Worker 需要重新部署一次才能更新版本显示。
 
 ## 支持的操作
 

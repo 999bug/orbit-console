@@ -51,3 +51,11 @@
 - Docker 镜像不再包含四平台 Worker JAR（体积从约 1.3 GB 降到轻量控制面）；`.dockerignore` 排除 Worker JAR 避免进入构建上下文。
 - 控制服务新增 `-worker-jar-base-url` / `ORBITCONSOLE_WORKER_JAR_BASE_URL`；本地/`-worker-jar-dir` 未提供对应平台 JAR 时，按当前版本从 GitHub Release 下载 `hadoop-worker_<版本>_<platform>.jar` 并缓存到 `<data-dir>/worker-jars`，支持 `{platform}`/`{version}`/`{version_no_v}`/`{filename}` 模板，下载失败返回明确错误；新增下载缓存与失败路径测试。
 - 发布版本准备：v0.3.1。
+
+## 2026-12-15（安装修复、部署进度与版本统一）
+- Agent 安装脚本缺少 `setfacl` 时自动通过 `apt-get` / `dnf` / `yum` / `microdnf` / `zypper` / `apk` 安装 `acl` 包，自动安装失败时给出明确提示；一键添加主机失败时回滚刚创建的主机记录，避免重复记录。
+- 简化主机与 Worker 部署界面：SSH 测试与安装合并为“测试连接并安装 Agent/重新部署”，手动 Worker 部署合并为“测试连接并部署 Worker/重新部署”；移除重复勾选确认与冗余提示，手动安装改为点击“生成安装命令与令牌”；测试成功后无需再次确认。
+- Worker 版本统一使用控制服务版本（`--worker-version`），不再使用 JAR 修改时间+哈希的 `20200101.0000-...` 格式。
+- Worker 部署增加持久化进度：新增 `install_progress` / `install_message` 字段，记录 JAR 准备/下载进度、SSH 安装脚本执行（含已耗时）、等待注册和完成/失败阶段；Worker 列表、主机部署弹窗与手动部署弹窗实时显示进度条与当前阶段。
+- 修复慢速网络下 Worker 假失败：安装脚本 SSH 超时从 5 分钟提升到 20 分钟；SSH 超时/断开时如果 Worker 已用本次令牌完成注册则按成功处理；等待注册只认本次轮换令牌后的新注册，避免旧 Worker 心跳误判。
+- 发布版本准备：v0.3.2。

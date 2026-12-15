@@ -101,15 +101,16 @@ orbit-console-agent-linux-arm64
 ## Agent 提示 permission denied
 
 1. 确认允许根目录存在，且服务账号可以进入其父目录。
-2. 在控制台重新测试 SSH、确认指纹并同意 ACL 变更。
-3. 使用“修复目录权限”。
-4. 检查文件系统是否支持 ACL，以及文件是否位于只读挂载或带有不可变属性。
+2. 在控制台“注册 / 安装 → SSH 一键安装”点击“仅修复目录权限”。
+3. 检查文件系统是否支持 ACL，以及文件是否位于只读挂载或带有不可变属性。
 
 手动修复脚本时必须同时提供 `--confirm-changes` 和 `--permissions-only`。
 
 ## 提示 setfacl is required
 
-在目标主机安装 `acl` 软件包后重试。
+安装脚本检测到缺少 `setfacl` 时会自动尝试安装 `acl` 软件包（支持 `apt-get`、`dnf`、`yum`、`microdnf`、`zypper`、`apk`）。
+
+如果自动安装失败，请确认目标机可访问软件源且具备 root / sudo 权限，然后手动安装 `acl` 并重试：
 
 Debian / Ubuntu：
 
@@ -123,7 +124,7 @@ RHEL / Rocky Linux / AlmaLinux / Fedora：
 sudo dnf install -y acl
 ```
 
-项目不会自动安装系统软件包。
+脚本不会自动安装 `acl` 以外的系统软件包。
 
 ## 允许目录不存在
 
@@ -156,8 +157,9 @@ journalctl -u orbit-console-agent -n 100 --no-pager
 
 ## Worker 自动部署失败
 
-1. 在控制服务主机运行 `make build-worker`。
-2. 确认默认 `bin/hadoop-worker.jar` / `bin/hadoop-worker-<platform>.jar` 或自定义 `worker-jar-dir` 路径存在且非空；若使用按需下载，检查控制服务日志中的下载地址、网络可达性与 `<data-dir>/worker-jars` 缓存权限，内网环境可配置 `ORBITCONSOLE_WORKER_JAR_BASE_URL`。
+1. 先查看 Worker 列表或部署弹窗中的部署进度和最后阶段（`install_message`）；如果 Worker 已经显示在线、版本一致且日志出现 `worker ready`，说明服务实际已安装，可重新部署一次清理旧的失败状态。
+2. 在控制服务主机运行 `make build-worker`。
+3. 确认默认 `bin/hadoop-worker.jar` / `bin/hadoop-worker-<platform>.jar` 或自定义 `worker-jar-dir` 路径存在且非空；若使用按需下载，检查控制服务日志中的下载地址、网络可达性与 `<data-dir>/worker-jars` 缓存权限，内网环境可配置 `ORBITCONSOLE_WORKER_JAR_BASE_URL`。目标主机下载约 200 MB 的 JAR 可能需要数分钟，部署脚本允许最长 20 分钟。
 3. 确认目标主机具备 Java 17 或 21、`curl` 和 systemd；Java 24+ 不可用。
 4. 确认目标主机可以访问 `public-url`。
 5. 确认 SSH 账号具备 root 或 sudo 权限。

@@ -2,10 +2,8 @@ package control
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,9 +13,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"orbit-console/internal/shared"
+)
+
+const (
+	workerInstallScriptTimeout = 20 * time.Minute
+	workerEnrollmentWait       = 60 * time.Second
 )
 
 func normalizeWorkerPlatform(raw string) (string, error) {
@@ -83,21 +87,8 @@ func (s *Server) handleProvisionWorker(w http.ResponseWriter, r *http.Request) {
 	if worker.Platform != "" && worker.Platform != platform && request.Platform == "" {
 		platform = worker.Platform
 	}
-	jarPath, err := s.ensureWorkerJar(r.Context(), platform)
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable: "+err.Error())
-		return
-	}
 	if err := s.applySSHCredential(&request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if request.Fingerprint == "" {
-		writeError(w, http.StatusBadRequest, "fingerprint confirmation is required")
-		return
-	}
-	if !request.ChangesConfirmed {
-		writeError(w, http.StatusBadRequest, "target machine changes require explicit confirmation")
 		return
 	}
 	installRoot := request.InstallRoot
@@ -108,6 +99,22 @@ func (s *Server) handleProvisionWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "install root must be an absolute Linux path without newlines")
 		return
 	}
+	if worker.InstallState == "installing" {
+		writeError(w, http.StatusConflict, "a worker installation is already running")
+		return
+	}
+	if !s.workerJarSourceAvailable(platform) {
+		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; configure -worker-jar-dir or -worker-jar-base-url")
+		return
+	}
+	if request.Fingerprint == "" {
+		writeError(w, http.StatusBadRequest, "fingerprint confirmation is required")
+		return
+	}
+	if !request.ChangesConfirmed {
+		writeError(w, http.StatusBadRequest, "target machine changes require explicit confirmation")
+		return
+	}
 	client, _, err := dialSSH(request, request.Fingerprint)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -115,31 +122,61 @@ func (s *Server) handleProvisionWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	defer client.Close()
 
+	s.beginWorkerInstall(workerID)
 	token, err := s.rotateWorkerEnrollmentToken(workerID)
 	if err != nil {
+		s.failWorkerInstall(workerID, "failed to create enrollment token")
 		writeError(w, http.StatusInternalServerError, "failed to create enrollment token")
 		return
 	}
 	// 安装脚本固定写入四项能力；部署前同步记录，避免注册时因能力未授权被拒绝。
 	if _, err := s.db.Exec(`UPDATE workers SET platform = ?, capabilities = ?, updated_at = ? WHERE id = ?`,
 		platform, `["kudu","hdfs","hive","hbase"]`, time.Now().UTC(), workerID); err != nil {
+		s.failWorkerInstall(workerID, "failed to update worker platform")
 		writeError(w, http.StatusInternalServerError, "failed to update worker platform")
 		return
 	}
+	s.setWorkerInstallProgress(workerID, 15, fmt.Sprintf("准备 Worker JAR（%s）", platform))
+	if _, err := s.ensureWorkerJar(r.Context(), platform, s.workerJarDownloadProgress(workerID, platform)); err != nil {
+		message := "Worker JAR is unavailable: " + err.Error()
+		s.failWorkerInstall(workerID, message)
+		writeError(w, http.StatusServiceUnavailable, message)
+		return
+	}
+	s.setWorkerInstallProgress(workerID, 35, "Worker JAR 已就绪；通过 SSH 执行安装脚本")
 	server := strings.TrimRight(s.cfg.PublicURL, "/")
 	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s --platform %s%s`,
-		shellQuote(server), shellQuote(token), shellQuote(worker.Name), workerID, shellQuote(installRoot), shellQuote(platform), workerVersionArg(jarPath))
-	output, runErr := runRemoteAgentScript(r.Context(), client, server+"/install-worker.sh", args, request.SudoPassword, 5*time.Minute)
+		shellQuote(server), shellQuote(token), shellQuote(worker.Name), workerID, shellQuote(installRoot), shellQuote(platform), s.workerVersionArg())
+	s.setWorkerInstallProgress(workerID, 40, "目标主机正在下载 JAR 并执行安装脚本")
+	stopHeartbeat := s.startWorkerInstallHeartbeat(r.Context(), workerID, 45, "目标主机正在下载 JAR 并执行安装脚本")
+	output, runErr := runRemoteAgentScript(r.Context(), client, server+"/install-worker.sh", args, request.SudoPassword, workerInstallScriptTimeout)
+	stopHeartbeat()
 	safeOutput := redactWorkerProvisionOutput(string(output), token, request.Password, request.PrivateKey,
 		request.PrivateKeyPassphrase, request.SudoPassword, base64.StdEncoding.EncodeToString([]byte(request.SudoPassword)))
 	if runErr != nil {
-		writeError(w, http.StatusBadGateway, fmt.Sprintf("worker installation failed: %s", strings.TrimSpace(safeOutput)))
+		// SSH 断开会话时远端安装可能已经完成并注册，先确认 Worker 是否已使用本次令牌注册。
+		if _, enrollErr := s.waitForWorkerEnrollment(r.Context(), workerID, 3*time.Second); enrollErr != nil {
+			safeMessage := strings.TrimSpace(safeOutput)
+			message := "worker installation failed: " + runErr.Error()
+			if safeMessage != "" {
+				message = "worker installation failed: " + safeMessage
+			}
+			s.failWorkerInstall(workerID, message)
+			writeError(w, http.StatusBadGateway, message)
+			return
+		}
+	}
+	s.setWorkerInstallProgress(workerID, 85, "安装脚本已完成，等待 Worker 注册")
+	worker, err = s.waitForWorkerEnrollment(r.Context(), workerID, workerEnrollmentWait)
+	if err != nil {
+		message := fmt.Sprintf("worker service started but did not register: %v; output: %s", err, strings.TrimSpace(safeOutput))
+		s.failWorkerInstall(workerID, message)
+		writeError(w, http.StatusBadGateway, message)
 		return
 	}
-	worker, err = s.waitForWorkerEnrollment(r.Context(), workerID, 60*time.Second)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, fmt.Sprintf("worker service started but did not register: %v; output: %s", err, strings.TrimSpace(safeOutput)))
-		return
+	s.finishWorkerInstall(workerID, "部署完成，Worker 已上线")
+	if updated, reloadErr := s.workerByID(workerID); reloadErr == nil {
+		worker = updated
 	}
 	s.audit(user, r, "worker.provision", "worker", fmt.Sprint(workerID), map[string]string{"name": worker.Name, "address": request.Address, "platform": platform, "changes_confirmed": "true"})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": safeOutput, "worker": worker})
@@ -221,9 +258,8 @@ func (s *Server) handleProvisionHostWorker(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to create enrollment token")
 		return
 	}
-	s.setWorkerInstallState(worker.ID, "installing", "")
-	worker.InstallState = "installing"
-	worker.InstallError = ""
+	s.beginWorkerInstall(worker.ID)
+	applyWorkerInstallStart(&worker)
 	s.audit(user, r, "worker.provision_from_host", "worker", fmt.Sprint(worker.ID), map[string]string{"name": worker.Name, "host_id": fmt.Sprint(hostID), "address": address, "platform": platform})
 	go s.installHostWorker(worker.ID, worker.Name, request, token, "/opt/orbit-console", platform)
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "worker": worker})
@@ -236,43 +272,131 @@ func (s *Server) installHostWorker(workerID int64, workerName string, request ss
 		return redactWorkerProvisionOutput(message, token, request.Password, request.PrivateKey,
 			request.PrivateKeyPassphrase, request.SudoPassword, base64.StdEncoding.EncodeToString([]byte(request.SudoPassword)))
 	}
-
-	var err error
-	jarPath, ensureErr := s.ensureWorkerJar(ctx, platform)
-	if ensureErr != nil {
-		err = fmt.Errorf("Worker JAR is unavailable: %s", ensureErr.Error())
-	} else {
-		client, _, dialErr := dialSSH(request, request.Fingerprint)
-		if dialErr != nil {
-			err = dialErr
-		} else {
-			defer client.Close()
-			server := strings.TrimRight(s.cfg.PublicURL, "/")
-			args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s --platform %s%s`,
-				shellQuote(server), shellQuote(token), shellQuote(workerName), workerID, shellQuote(installRoot), shellQuote(platform), workerVersionArg(jarPath))
-			output, runErr := runRemoteAgentScript(ctx, client, server+"/install-worker.sh", args, request.SudoPassword, 5*time.Minute)
-			if runErr != nil {
-				err = fmt.Errorf("%s", strings.TrimSpace(redact(string(output))))
-				if err.Error() == "" {
-					err = runErr
-				}
-			} else if _, enrollErr := s.waitForWorkerEnrollment(ctx, workerID, 60*time.Second); enrollErr != nil {
-				err = fmt.Errorf("worker service started but did not register: %v", enrollErr)
-			}
-		}
-	}
-	if err != nil {
+	fail := func(err error) {
 		log.Printf("background worker install for worker %d failed: %v", workerID, err)
-		s.setWorkerInstallState(workerID, "failed", truncate(redact(err.Error()), 1000))
+		s.failWorkerInstall(workerID, redact(err.Error()))
+	}
+
+	s.setWorkerInstallProgress(workerID, 15, fmt.Sprintf("准备 Worker JAR（%s）", platform))
+	if _, ensureErr := s.ensureWorkerJar(ctx, platform, s.workerJarDownloadProgress(workerID, platform)); ensureErr != nil {
+		fail(fmt.Errorf("Worker JAR is unavailable: %s", ensureErr.Error()))
 		return
 	}
-	s.setWorkerInstallState(workerID, "installed", "")
+	s.setWorkerInstallProgress(workerID, 35, "Worker JAR 已就绪；通过 SSH 连接目标主机")
+	client, _, dialErr := dialSSH(request, request.Fingerprint)
+	if dialErr != nil {
+		fail(dialErr)
+		return
+	}
+	defer client.Close()
+	server := strings.TrimRight(s.cfg.PublicURL, "/")
+	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s --platform %s%s`,
+		shellQuote(server), shellQuote(token), shellQuote(workerName), workerID, shellQuote(installRoot), shellQuote(platform), s.workerVersionArg())
+	s.setWorkerInstallProgress(workerID, 40, "目标主机正在下载 JAR 并执行安装脚本")
+	stopHeartbeat := s.startWorkerInstallHeartbeat(ctx, workerID, 45, "目标主机正在下载 JAR 并执行安装脚本")
+	output, runErr := runRemoteAgentScript(ctx, client, server+"/install-worker.sh", args, request.SudoPassword, workerInstallScriptTimeout)
+	stopHeartbeat()
+	if runErr != nil {
+		// 远端脚本可能在 SSH 会话超时前后完成注册，先确认本次令牌是否已被消费。
+		if _, enrollErr := s.waitForWorkerEnrollment(ctx, workerID, 3*time.Second); enrollErr != nil {
+			message := strings.TrimSpace(redact(string(output)))
+			if message == "" {
+				message = runErr.Error()
+			}
+			fail(fmt.Errorf("%s", message))
+			return
+		}
+	}
+	s.setWorkerInstallProgress(workerID, 85, "安装脚本已完成，等待 Worker 注册")
+	if _, enrollErr := s.waitForWorkerEnrollment(ctx, workerID, workerEnrollmentWait); enrollErr != nil {
+		fail(fmt.Errorf("worker service started but did not register: %v", enrollErr))
+		return
+	}
+	s.finishWorkerInstall(workerID, "部署完成，Worker 已上线")
 }
 
-func (s *Server) setWorkerInstallState(workerID int64, state, message string) {
-	if _, err := s.db.Exec(`UPDATE workers SET install_state = ?, install_error = ?, updated_at = ? WHERE id = ?`,
-		state, message, time.Now().UTC(), workerID); err != nil {
-		log.Printf("update worker %d install state: %v", workerID, err)
+func (s *Server) startWorkerInstallHeartbeat(parent context.Context, workerID int64, progress int, baseMessage string) func() {
+	done := make(chan struct{})
+	var once sync.Once
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		started := time.Now()
+		for {
+			select {
+			case <-parent.Done():
+				return
+			case <-done:
+				return
+			case <-ticker.C:
+				elapsed := int(time.Since(started).Seconds())
+				s.setWorkerInstallProgress(workerID, progress, fmt.Sprintf("%s（已耗时 %d 秒）", baseMessage, elapsed))
+			}
+		}
+	}()
+	return func() {
+		once.Do(func() { close(done) })
+	}
+}
+
+const workerInstallStartMessage = "已提交部署，准备开始"
+
+func applyWorkerInstallStart(worker *shared.Worker) {
+	worker.InstallState = "installing"
+	worker.InstallError = ""
+	worker.InstallProgress = 5
+	worker.InstallMessage = workerInstallStartMessage
+}
+
+func (s *Server) beginWorkerInstall(workerID int64) {
+	s.setWorkerInstallProgress(workerID, 5, workerInstallStartMessage)
+}
+
+func (s *Server) setWorkerInstallProgress(workerID int64, progress int, message string) {
+	if progress < 0 {
+		progress = 0
+	}
+	if progress > 100 {
+		progress = 100
+	}
+	if _, err := s.db.Exec(`UPDATE workers SET install_state = 'installing', install_error = '', install_progress = ?, install_message = ?, updated_at = ? WHERE id = ?`,
+		progress, truncate(message, 500), time.Now().UTC(), workerID); err != nil {
+		log.Printf("update worker %d install progress: %v", workerID, err)
+	}
+}
+
+func (s *Server) finishWorkerInstall(workerID int64, message string) {
+	if _, err := s.db.Exec(`UPDATE workers SET install_state = 'installed', install_error = '', install_progress = 100, install_message = ?, updated_at = ? WHERE id = ?`,
+		truncate(message, 500), time.Now().UTC(), workerID); err != nil {
+		log.Printf("finish worker %d install: %v", workerID, err)
+	}
+}
+
+func (s *Server) failWorkerInstall(workerID int64, message string) {
+	if _, err := s.db.Exec(`UPDATE workers SET install_state = 'failed', install_error = ?, updated_at = ? WHERE id = ?`,
+		truncate(message, 1000), time.Now().UTC(), workerID); err != nil {
+		log.Printf("mark worker %d install failed: %v", workerID, err)
+	}
+}
+
+func (s *Server) workerJarDownloadProgress(workerID int64, platform string) func(downloaded, total int64) {
+	return func(downloaded, total int64) {
+		if total > 0 {
+			ratio := float64(downloaded) / float64(total)
+			if ratio < 0 {
+				ratio = 0
+			}
+			if ratio > 1 {
+				ratio = 1
+			}
+			progress := 15 + int(ratio*20)
+			if progress > 35 {
+				progress = 35
+			}
+			s.setWorkerInstallProgress(workerID, progress, fmt.Sprintf("下载 Worker JAR（%s）：%.1f / %.1f MB", platform, float64(downloaded)/1048576, float64(total)/1048576))
+			return
+		}
+		s.setWorkerInstallProgress(workerID, 15, fmt.Sprintf("下载 Worker JAR（%s）：%.1f MB", platform, float64(downloaded)/1048576))
 	}
 }
 
@@ -283,22 +407,13 @@ func truncate(value string, limit int) string {
 	return value[:limit]
 }
 
-// workerVersionArg stamps the deployed JAR so the worker can report which artifact it runs.
-func workerVersionArg(path string) string {
-	info, err := os.Stat(path)
-	if err != nil {
-		return ""
+// workerVersionArg 让 Worker 上报与控制服务一致的版本号。
+func (s *Server) workerVersionArg() string {
+	version := strings.TrimSpace(s.cfg.Version)
+	if version == "" {
+		version = "dev"
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer file.Close()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return ""
-	}
-	return " --worker-version " + shellQuote(fmt.Sprintf("%s-%s", info.ModTime().Format("20060102.1504"), hex.EncodeToString(hash.Sum(nil)[:4])))
+	return " --worker-version " + shellQuote(version)
 }
 
 func (s *Server) ensureHostWorker(hostID int64, hostName, platform string) (shared.Worker, error) {
@@ -351,20 +466,37 @@ func redactWorkerProvisionOutput(output string, secrets ...string) string {
 	return output
 }
 
+func (s *Server) workerEnrollmentConsumed(workerID int64) bool {
+	var used sql.NullTime
+	if err := s.db.QueryRow(`SELECT enrollment_used_at FROM workers WHERE id = ?`, workerID).Scan(&used); err != nil {
+		return false
+	}
+	return used.Valid
+}
+
 func (s *Server) waitForWorkerEnrollment(parent context.Context, workerID int64, timeout time.Duration) (shared.Worker, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	attempts := 0
 	for {
 		worker, err := s.workerByID(workerID)
-		if err == nil && worker.Enrolled && time.Since(worker.LastSeenAt) <= 45*time.Second {
+		if err == nil && worker.Enrolled && s.workerEnrollmentConsumed(workerID) && time.Since(worker.LastSeenAt) <= 45*time.Second {
 			return worker, nil
 		}
 		select {
 		case <-ctx.Done():
 			return shared.Worker{}, ctx.Err()
 		case <-ticker.C:
+			attempts++
+			if attempts%5 == 0 {
+				progress := 85 + (attempts/5)*2
+				if progress > 95 {
+					progress = 95
+				}
+				s.setWorkerInstallProgress(workerID, progress, fmt.Sprintf("等待 Worker 注册（已等待 %d 秒）", attempts))
+			}
 		}
 	}
 }

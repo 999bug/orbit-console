@@ -20,6 +20,8 @@ type Worker struct {
 	Platform        string    `json:"platform,omitempty"`
 	InstallState    string    `json:"install_state,omitempty"`
 	InstallError    string    `json:"install_error,omitempty"`
+	InstallProgress int       `json:"install_progress,omitempty"`
+	InstallMessage  string    `json:"install_message,omitempty"`
 	Capabilities    []string  `json:"capabilities"`
 	Status          string    `json:"status"`
 	LastSeenAt      time.Time `json:"last_seen_at"`

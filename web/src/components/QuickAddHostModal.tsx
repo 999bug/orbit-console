@@ -5,14 +5,6 @@ import { api } from '@/lib/api';
 import { PLATFORM_OPTIONS, platformLabel } from '@/lib/datasource';
 import type { QuickAddHostInput, QuickAddHostResult, SSHCredential } from '@/types';
 
-export interface QuickAddInstallDraft {
-  host: QuickAddHostResult['host'];
-  credentialId: number;
-  address: string;
-  port: number;
-  testResult: QuickAddHostResult['ssh_test'];
-}
-
 interface QuickAddHostModalProps {
   open: boolean;
   onClose: () => void;
@@ -192,7 +184,7 @@ function QuickAddForm({ onClose, onManageCredentials, onCompleted }: Omit<QuickA
         type="warning"
         showIcon
         message="将在目标主机执行安装"
-        description="创建 orbit-console 和 orbit-worker 系统账号，配置允许目录 ACL、systemd 服务与 Worker 目录；不会安装系统软件包，也不会修改 SSH 或防火墙配置。"
+        description="创建 orbit-console 和 orbit-worker 系统账号，配置允许目录 ACL（缺少 setfacl 时自动安装 acl 包）、systemd 服务与 Worker 目录；不会安装其他系统软件包，也不会修改 SSH 或防火墙配置。"
       />
       <div className="modal-actions">
         <Space>

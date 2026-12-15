@@ -13,7 +13,7 @@ import (
 	"orbit-console/internal/shared"
 )
 
-const workerColumns = `id, name, host_id, platform, capabilities, status, last_seen_at, version, os, arch, hostname, worker_token_hash, install_state, install_error, created_at, updated_at`
+const workerColumns = `id, name, host_id, platform, capabilities, status, last_seen_at, version, os, arch, hostname, worker_token_hash, install_state, install_error, install_progress, install_message, created_at, updated_at`
 
 func scanWorker(scanner rowScanner) (shared.Worker, error) {
 	var worker shared.Worker
@@ -21,7 +21,7 @@ func scanWorker(scanner rowScanner) (shared.Worker, error) {
 	if err := scanner.Scan(
 		&worker.ID, &worker.Name, &worker.HostID, &worker.Platform, &capabilities, &worker.Status, &worker.LastSeenAt,
 		&worker.Version, &worker.OS, &worker.Arch, &worker.Hostname, &tokenHash,
-		&worker.InstallState, &worker.InstallError,
+		&worker.InstallState, &worker.InstallError, &worker.InstallProgress, &worker.InstallMessage,
 		&worker.CreatedAt, &worker.UpdatedAt,
 	); err != nil {
 		return worker, err

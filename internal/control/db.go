@@ -327,6 +327,8 @@ func migrate(db *sql.DB) error {
 		{table: "workers", name: "platform", definition: "TEXT NOT NULL DEFAULT ''"},
 		{table: "workers", name: "install_state", definition: "TEXT NOT NULL DEFAULT ''"},
 		{table: "workers", name: "install_error", definition: "TEXT NOT NULL DEFAULT ''"},
+		{table: "workers", name: "install_progress", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{table: "workers", name: "install_message", definition: "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := addColumnIfMissing(db, column.table, column.name, column.definition); err != nil {
 			return fmt.Errorf("migrate: %w", err)

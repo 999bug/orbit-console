@@ -25,7 +25,7 @@
 | Windows 一键启动 | Windows PowerShell；源码构建还需要 Go、Node.js、npm |
 | Linux Agent 目标主机 | Linux、Bash、systemd、`curl` |
 | Windows Agent 目标主机 | Windows 10 及以上、管理员 PowerShell |
-| 目录 ACL | `setfacl`，通常由 `acl` 软件包提供 |
+| 目录 ACL | `setfacl`，通常由 `acl` 软件包提供；安装脚本缺少时会尝试自动安装 `acl` |
 | Kudu Worker 构建机 | JDK 17+、Maven |
 | Kudu Worker 目标主机 | Java 17 或 21、`curl`、systemd |
 

@@ -84,10 +84,15 @@ func (s *Server) workerJarSourceAvailable(platform string) bool {
 }
 
 // ensureWorkerJar 优先使用本地 JAR；否则按平台从发布地址下载并缓存到数据目录。
-func (s *Server) ensureWorkerJar(ctx context.Context, platform string) (string, error) {
+// 可选的 progress 回调用于在按需下载时上报已下载字节数和总大小。
+func (s *Server) ensureWorkerJar(ctx context.Context, platform string, progress ...func(downloaded, total int64)) (string, error) {
 	platform, err := normalizeWorkerPlatform(platform)
 	if err != nil {
 		return "", err
+	}
+	var onProgress func(downloaded, total int64)
+	if len(progress) > 0 {
+		onProgress = progress[0]
 	}
 	if local := s.workerJarForPlatform(platform); workerJarAvailable(local) {
 		return local, nil
@@ -141,7 +146,35 @@ func (s *Server) ensureWorkerJar(ctx context.Context, platform string) (string, 
 	}
 	tempPath := temp.Name()
 	defer os.Remove(tempPath)
-	written, copyErr := io.Copy(temp, io.LimitReader(response.Body, workerJarDownloadMaxBytes+1))
+	if onProgress != nil {
+		onProgress(0, response.ContentLength)
+	}
+	reader := io.LimitReader(response.Body, workerJarDownloadMaxBytes+1)
+	buffer := make([]byte, 256*1024)
+	var written int64
+	var copyErr error
+	var lastReport time.Time
+	for {
+		n, readErr := reader.Read(buffer)
+		if n > 0 {
+			if _, writeErr := temp.Write(buffer[:n]); writeErr != nil {
+				copyErr = writeErr
+				break
+			}
+			written += int64(n)
+			if onProgress != nil && (time.Since(lastReport) >= time.Second) {
+				lastReport = time.Now()
+				onProgress(written, response.ContentLength)
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			copyErr = readErr
+			break
+		}
+	}
 	closeErr := temp.Close()
 	if copyErr != nil {
 		return "", fmt.Errorf("download worker JAR: %w", copyErr)
@@ -154,6 +187,9 @@ func (s *Server) ensureWorkerJar(ctx context.Context, platform string) (string, 
 	}
 	if written > workerJarDownloadMaxBytes {
 		return "", fmt.Errorf("download worker JAR: file is too large")
+	}
+	if onProgress != nil {
+		onProgress(written, response.ContentLength)
 	}
 	if err := os.Chmod(tempPath, 0o600); err != nil {
 		return "", fmt.Errorf("secure worker JAR cache file: %w", err)

@@ -2,6 +2,7 @@ package control
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"orbit-console/internal/shared"
 )
@@ -163,6 +165,87 @@ func TestWorkerDownloadFetchesJarOnDemandAndCaches(t *testing.T) {
 	}
 }
 
+func TestWorkerInstallProgressPersistedAndJarDownloadCallback(t *testing.T) {
+	payload := bytes.Repeat([]byte("0123456789abcdef"), 4096)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/hadoop-worker_0.3.1_cdh6.jar" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
+		_, _ = w.Write(payload)
+	}))
+	defer upstream.Close()
+	server, base, admin := newOptimizationServer(t)
+	server.cfg.Version = "v0.3.1"
+	server.cfg.WorkerJarBaseURL = upstream.URL
+	var worker shared.Worker
+	requestJSON(t, admin, http.MethodPost, base+"/api/workers", map[string]any{
+		"name": "progress-worker", "platform": "cdh6", "capabilities": []string{"kudu"},
+	}, &worker, nil)
+
+	server.beginWorkerInstall(worker.ID)
+	current, err := server.workerByID(worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.InstallState != "installing" || current.InstallProgress != 5 || current.InstallMessage != workerInstallStartMessage {
+		t.Fatalf("unexpected initial progress: %+v", current)
+	}
+	var calls int
+	var lastDownloaded, lastTotal int64
+	if _, err := server.ensureWorkerJar(context.Background(), "cdh6", func(downloaded, total int64) {
+		calls++
+		lastDownloaded = downloaded
+		lastTotal = total
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if calls == 0 || lastDownloaded != int64(len(payload)) || lastTotal != int64(len(payload)) {
+		t.Fatalf("jar download progress calls=%d downloaded=%d total=%d", calls, lastDownloaded, lastTotal)
+	}
+
+	server.setWorkerInstallProgress(worker.ID, 45, "通过 SSH 执行安装脚本（下载 JAR、配置 systemd 服务）")
+	server.failWorkerInstall(worker.ID, "simulated failure")
+	failed, err := server.workerByID(worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed.InstallState != "failed" || failed.InstallProgress != 45 || !strings.Contains(failed.InstallMessage, "SSH") || failed.InstallError != "simulated failure" {
+		t.Fatalf("unexpected failed progress: %+v", failed)
+	}
+
+	server.setWorkerInstallProgress(worker.ID, 95, "等待 Worker 注册")
+	server.finishWorkerInstall(worker.ID, "部署完成，Worker 已上线")
+	done, err := server.workerByID(worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.InstallState != "installed" || done.InstallProgress != 100 || done.InstallError != "" || !strings.Contains(done.InstallMessage, "部署完成") {
+		t.Fatalf("unexpected finished progress: %+v", done)
+	}
+}
+
+func TestWaitForWorkerEnrollmentRequiresEnrollmentAfterTokenRotation(t *testing.T) {
+	server, base, admin := newOptimizationServer(t)
+	worker := createProvisionTestWorker(t, base, admin, "redeploy-worker")
+	requestJSON(t, admin, http.MethodPost, base+"/api/worker/enroll", shared.WorkerEnrollRequest{
+		EnrollmentToken: worker.EnrollmentToken,
+		Name:            worker.Name,
+		Capabilities:    []string{"kudu"},
+		WorkerInfo:      shared.WorkerInfo{Version: "test", Hostname: "old-host", OS: "linux", Arch: "amd64"},
+	}, nil, nil)
+	if _, err := server.waitForWorkerEnrollment(context.Background(), worker.ID, time.Second); err != nil {
+		t.Fatalf("expected initial enrollment to be ready: %v", err)
+	}
+	if _, err := server.rotateWorkerEnrollmentToken(worker.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.waitForWorkerEnrollment(context.Background(), worker.ID, 300*time.Millisecond); err == nil {
+		t.Fatal("waitForWorkerEnrollment accepted a stale enrollment after token rotation")
+	}
+}
+
 func TestWorkerJarOnDemandDownloadFailureAndTemplateURL(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upstream unavailable", http.StatusBadGateway)
@@ -210,6 +293,33 @@ func TestQuickAddHostRequiresConfirmationAndAvailableJarForWorker(t *testing.T) 
 	var hostCount int
 	if err := server.db.QueryRow(`SELECT COUNT(*) FROM hosts`).Scan(&hostCount); err != nil || hostCount != 0 {
 		t.Fatalf("failed quick add created host: count=%d err=%v", hostCount, err)
+	}
+}
+
+func TestQuickAddHostInstallFailureRollsBackHostRecord(t *testing.T) {
+	sshServer := newCommandSSHServer(t)
+	server, base, admin := newOptimizationServer(t)
+	credential := createPermissionTestCredential(t, base, admin, sshServer.port, "saved-sudo")
+	sshServer.onCommand = func(command string) error {
+		if strings.Contains(command, "/install-agent.sh") {
+			return fmt.Errorf("setfacl is required; install the acl package and retry")
+		}
+		return nil
+	}
+	response, body := doJSON(t, admin, http.MethodPost, base+"/api/hosts/quick-add", map[string]any{
+		"credential_id":     credential.ID,
+		"address":           "127.0.0.1",
+		"allowed_roots":     []string{"/data/quick-add"},
+		"install_agent":     true,
+		"install_root":      "/opt/orbit-console",
+		"changes_confirmed": true,
+	}, nil)
+	if response.StatusCode != http.StatusBadGateway || !strings.Contains(string(body), "agent installation failed") {
+		t.Fatalf("failed quick add = %d: %s", response.StatusCode, body)
+	}
+	var hostCount int
+	if err := server.db.QueryRow(`SELECT COUNT(*) FROM hosts`).Scan(&hostCount); err != nil || hostCount != 0 {
+		t.Fatalf("failed quick add left host record behind: count=%d err=%v", hostCount, err)
 	}
 }
 

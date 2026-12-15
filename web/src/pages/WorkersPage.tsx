@@ -1,5 +1,5 @@
 import { CloudDownloadOutlined, DatabaseOutlined, DeleteOutlined, FileTextOutlined, KeyOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Card, Input, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Card, Input, Progress, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -53,7 +53,7 @@ export function WorkersPage() {
     if (!installing) return;
     const timer = window.setInterval(() => {
       api.workers().then(setWorkers).catch(() => undefined);
-    }, 3000);
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [installing]);
 
@@ -118,21 +118,41 @@ export function WorkersPage() {
       ),
     },
     {
-      title: '状态',
+      title: '状态与部署进度',
       dataIndex: 'status',
-      width: 125,
-      render: (status: string, worker) => (
-        <Space direction="vertical" size={2}>
-          <StatusTag status={status} />
-          {worker.install_state === 'installing' && <Tag color="processing" className="tiny-text">后台安装中</Tag>}
-          {worker.install_state === 'failed' && (
-            <Tooltip title={worker.install_error || '安装失败，可在操作中重新部署'}>
-              <Tag color="red" className="tiny-text">安装失败</Tag>
-            </Tooltip>
-          )}
-          {!worker.enrolled && worker.install_state !== 'installing' && <Typography.Text type="secondary" className="tiny-text">未注册</Typography.Text>}
-        </Space>
-      ),
+      width: 250,
+      render: (status: string, worker) => {
+        const progress = Math.max(0, Math.min(100, worker.install_progress ?? 0));
+        const deploying = worker.install_state === 'installing';
+        const failed = worker.install_state === 'failed';
+        return (
+          <Space direction="vertical" size={4} className="full-width">
+            <StatusTag status={status} />
+            {deploying && (
+              <>
+                <div className="worker-install-progress">
+                  <Progress percent={progress} size="small" status="active" />
+                  <Typography.Text type="secondary" className="tiny-text worker-install-message">
+                    {worker.install_message || '正在部署 Worker…'}
+                  </Typography.Text>
+                </div>
+              </>
+            )}
+            {failed && (
+              <Tooltip title={worker.install_error || '安装失败，可在操作中重新部署'}>
+                <Tag color="red" className="tiny-text">安装失败</Tag>
+              </Tooltip>
+            )}
+            {failed && worker.install_message && (
+              <Typography.Text type="danger" className="tiny-text worker-install-message">{worker.install_message}</Typography.Text>
+            )}
+            {failed && !worker.install_message && worker.install_error && (
+              <Typography.Text type="danger" className="tiny-text worker-install-message">{worker.install_error}</Typography.Text>
+            )}
+            {!worker.enrolled && worker.install_state !== 'installing' && worker.install_state !== 'failed' && <Typography.Text type="secondary" className="tiny-text">未注册</Typography.Text>}
+          </Space>
+        );
+      },
     },
     {
       title: '平台',

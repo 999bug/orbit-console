@@ -240,6 +240,11 @@ func (s *Server) handleQuickAddHost(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create host")
 		return
 	}
+	cleanupHost := func() {
+		if _, cleanupErr := s.db.Exec(`DELETE FROM hosts WHERE id = ?`, host.ID); cleanupErr != nil {
+			log.Printf("quick add host %d cleanup failed: %v", host.ID, cleanupErr)
+		}
+	}
 	host.EnrollmentToken = token
 	s.audit(user, r, "host.quick_add", "host", fmt.Sprint(host.ID), map[string]any{
 		"name": host.Name, "address": request.Address, "credential_id": request.CredentialID, "allowed_roots": roots,
@@ -257,12 +262,14 @@ func (s *Server) handleQuickAddHost(w http.ResponseWriter, r *http.Request) {
 	sshConnection.Fingerprint = fingerprint
 	client, _, err := dialSSH(sshConnection, fingerprint)
 	if err != nil {
+		cleanupHost()
 		writeError(w, http.StatusBadGateway, "agent installation failed: "+err.Error())
 		return
 	}
 	defer client.Close()
 	agentToken, err := s.rotateEnrollmentToken(host.ID)
 	if err != nil {
+		cleanupHost()
 		writeError(w, http.StatusInternalServerError, "failed to create enrollment token")
 		return
 	}
@@ -271,6 +278,7 @@ func (s *Server) handleQuickAddHost(w http.ResponseWriter, r *http.Request) {
 		shellQuote(server), shellQuote(agentToken), shellQuote(installRoot)) + allowedRootArgs(roots)
 	output, runErr := runRemoteAgentScript(r.Context(), client, server+"/install-agent.sh", args, sshConnection.SudoPassword, 5*time.Minute)
 	if runErr != nil {
+		cleanupHost()
 		message := strings.TrimSpace(string(output))
 		if message == "" {
 			message = runErr.Error()
@@ -313,9 +321,8 @@ func (s *Server) handleQuickAddHost(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "agent installed but failed to create worker enrollment token")
 			return
 		}
-		s.setWorkerInstallState(worker.ID, "installing", "")
-		worker.InstallState = "installing"
-		worker.InstallError = ""
+		s.beginWorkerInstall(worker.ID)
+		applyWorkerInstallStart(&worker)
 		workerRequest := sshRequest{CredentialID: credentialID, Address: request.Address, Port: sshConnection.Port, Fingerprint: fingerprint}
 		if err := s.applySSHCredential(&workerRequest); err != nil {
 			writeError(w, http.StatusInternalServerError, "agent installed but failed to load SSH credential for worker")

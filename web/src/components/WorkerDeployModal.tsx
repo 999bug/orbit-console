@@ -1,6 +1,6 @@
-import { CheckCircleTwoTone, SafetyCertificateOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Checkbox, Descriptions, Form, Input, Modal, Select, Space, Tag, Typography } from 'antd';
-import { useEffect, useState } from 'react';
+import { CheckCircleTwoTone, ThunderboltOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Descriptions, Form, Input, Modal, Progress, Select, Space, Tag, Typography } from 'antd';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { PLATFORM_OPTIONS, platformLabel } from '@/lib/datasource';
 import type { ProvisionInput, SSHCredential, SSHConnection, SSHTestResult, Worker } from '@/types';
@@ -24,13 +24,14 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
   const [credentials, setCredentials] = useState<SSHCredential[]>([]);
   const [credentialsLoading, setCredentialsLoading] = useState(false);
   const [credentialsError, setCredentialsError] = useState<string>();
-  const [testing, setTesting] = useState(false);
   const [provisioning, setProvisioning] = useState(false);
   const [testResult, setTestResult] = useState<SSHTestResult>();
   const [fingerprint, setFingerprint] = useState('');
-  const [fingerprintConfirmed, setFingerprintConfirmed] = useState(false);
-  const [changesConfirmed, setChangesConfirmed] = useState(false);
+  const [actionError, setActionError] = useState<string>();
   const [createdWorker, setCreatedWorker] = useState<Worker>();
+  const [liveWorker, setLiveWorker] = useState<Worker>();
+  const [deployStage, setDeployStage] = useState<string>();
+  const progressRef = useRef<HTMLDivElement>(null);
   const selectedCredentialValue = Form.useWatch('credential_id', form);
   const selectedCredentialId = typeof selectedCredentialValue === 'number' ? selectedCredentialValue : undefined;
   const targetWorker = worker ?? createdWorker;
@@ -57,8 +58,9 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
   const resetVerification = () => {
     setTestResult(undefined);
     setFingerprint('');
-    setFingerprintConfirmed(false);
-    setChangesConfirmed(false);
+    setActionError(undefined);
+    setLiveWorker(undefined);
+    setDeployStage(undefined);
   };
 
   const connectionInput = (values: WorkerDeployValues): SSHConnection => ({
@@ -79,30 +81,6 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
     return true;
   };
 
-  const testConnection = async () => {
-    let values: WorkerDeployValues;
-    try {
-      values = await form.validateFields(selectedCredentialId
-        ? ['address', 'port']
-        : ['address', 'port', 'username', 'password', 'private_key']);
-    } catch {
-      return;
-    }
-    if (!ensureManualCredentials(values)) return;
-    setTesting(true);
-    resetVerification();
-    try {
-      const result = await api.testSSHConnection(connectionInput(values));
-      setTestResult(result);
-      setFingerprint(result.fingerprint ?? '');
-      message.success('SSH 连接成功，请核对主机指纹后部署。');
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : 'SSH 测试失败');
-    } finally {
-      setTesting(false);
-    }
-  };
-
   const deploy = async () => {
     let values: WorkerDeployValues;
     try {
@@ -110,23 +88,22 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
     } catch {
       return;
     }
-    if (!fingerprint) {
-      message.warning('请先完成 SSH 测试并确认指纹。');
-      return;
-    }
-    if (!fingerprintConfirmed) {
-      message.warning('请先核对并勾选确认主机指纹。');
-      return;
-    }
-    if (!changesConfirmed) {
-      message.warning('请先阅读并同意目标机配置变更。');
-      return;
-    }
     if (!ensureManualCredentials(values)) return;
     setProvisioning(true);
+    setActionError(undefined);
+    setLiveWorker(undefined);
+    setDeployStage('正在测试 SSH 连接…');
+    let target = targetWorker;
+    let pollTimer: number | undefined;
     try {
-      let target = targetWorker;
+      const connection = connectionInput(values);
+      const tested = await api.testSSHConnection(connection);
+      setTestResult(tested);
+      const nextFingerprint = tested.fingerprint ?? '';
+      setFingerprint(nextFingerprint);
+      if (!nextFingerprint) throw new Error('SSH 测试未返回主机指纹');
       if (!target) {
+        setDeployStage('正在创建 Worker 记录…');
         target = await api.createWorker({
           name: values.name.trim(),
           platform: values.platform,
@@ -134,20 +111,37 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
         });
         setCreatedWorker(target);
       }
+      setLiveWorker(target);
+      setDeployStage('已提交部署，等待服务器返回进度…');
+      const targetID = target.id;
+      pollTimer = window.setInterval(() => {
+        api.worker(targetID).then((current) => setLiveWorker(current)).catch(() => undefined);
+      }, 800);
       const input: ProvisionInput = {
-        ...connectionInput(values),
-        fingerprint,
+        ...connection,
+        fingerprint: nextFingerprint,
         sudo_password: selectedCredentialId ? '' : values.sudo_password ?? '',
         install_root: values.install_root.trim(),
         platform: values.platform,
         changes_confirmed: true,
       };
       const result = await api.provisionWorker(target.id, input);
+      setLiveWorker(result.worker);
       message.success('Worker 已安装、注册并上线。');
       onDeployed(result.worker);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : 'Worker 部署失败');
+      const text = error instanceof Error ? error.message : 'Worker 部署失败';
+      setActionError(text);
+      message.error(text);
+      if (target) {
+        try {
+          setLiveWorker(await api.worker(target.id));
+        } catch {
+          // Keep the last known progress when the follow-up read fails.
+        }
+      }
     } finally {
+      if (pollTimer !== undefined) window.clearInterval(pollTimer);
       setProvisioning(false);
     }
   };
@@ -170,6 +164,15 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
   const requestClose = () => {
     if (!provisioning) onClose();
   };
+
+  const progressPercent = Math.max(0, Math.min(100, liveWorker?.install_progress ?? 0));
+  const installFailed = liveWorker?.install_state === 'failed';
+  const progressMessage = liveWorker?.install_message || (installFailed ? actionError : deployStage) || `正在部署 ${platformLabel(platform)} Worker…`;
+  const showProgress = provisioning || liveWorker?.install_state === 'installing' || installFailed;
+
+  useEffect(() => {
+    if (showProgress) progressRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [showProgress]);
 
   return (
     <Modal
@@ -255,22 +258,6 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
         <Form.Item name="private_key_passphrase" label="私钥口令">
           <Input.Password placeholder="私钥已加密时填写" autoComplete="new-password" disabled={Boolean(selectedCredentialId)} onChange={resetVerification} />
         </Form.Item>
-        <Space wrap>
-          <Button icon={<SafetyCertificateOutlined />} onClick={testConnection} loading={testing} disabled={provisioning}>测试连接并获取指纹</Button>
-          <Button type="primary" icon={<ThunderboltOutlined />} onClick={deploy} loading={provisioning} disabled={!fingerprint || !fingerprintConfirmed || !changesConfirmed || testing}>
-            {targetWorker ? '确认指纹并部署' : '确认指纹并添加部署'}
-          </Button>
-        </Space>
-        <Alert
-          className="section-gap"
-          type="info"
-          showIcon
-          message="目标主机要求"
-          description="需要 Linux、systemd、curl 和 Java 17 或 21（Java 24+ 不支持 Kudu 客户端）。安装器不会自动安装系统软件包；控制服务的 public-url 必须能从目标主机访问。"
-        />
-        {provisioning && (
-          <Alert className="section-gap" type="info" showIcon message="正在安装 Worker 并等待注册" description={`控制服务会下载 ${platformLabel(platform)} 平台 JAR、配置 systemd 服务，并在 Worker 成功注册后返回结果。大型 JAR 首次下载可能需要数分钟。`} />
-        )}
         {testResult && (
           <Alert
             className="section-gap"
@@ -288,11 +275,7 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
             }
           />
         )}
-        {testResult && (
-          <Checkbox checked={fingerprintConfirmed} onChange={(event) => setFingerprintConfirmed(event.target.checked)}>
-            我已通过可信渠道核对上述主机指纹，确认部署到目标主机
-          </Checkbox>
-        )}
+        {actionError && <Alert className="section-gap" type="error" showIcon message="部署未完成" description={actionError} />}
         <Alert
           className="section-gap"
           type="warning"
@@ -300,16 +283,39 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
           message="部署 Worker 将修改目标机"
           description={
             <div>
-              <div>创建 orbit-worker 系统用户和用户组，以及 /var/lib/orbit-console-worker 目录。</div>
-              <div>安装 JAR 到 <Typography.Text code>{installRoot}/lib/hadoop-worker.jar</Typography.Text>，写入 Worker 环境文件和凭据状态文件。</div>
-              <div>创建并启用 <Typography.Text code>orbit-console-worker@&lt;Worker ID&gt;.service</Typography.Text>，以 orbit-worker 非 root 账号运行。</div>
-              <div>不会自动安装系统软件包，也不会修改 SSH 或防火墙配置。</div>
+              <div>需要 Linux、systemd、curl 和 Java 17 或 21（Java 24+ 不支持 Kudu 客户端）；安装器不会自动安装系统软件包。</div>
+              <div>创建 orbit-worker 系统用户、安装 JAR 到 <Typography.Text code>{installRoot}/lib/hadoop-worker.jar</Typography.Text>，并启用 <Typography.Text code>orbit-console-worker@&lt;Worker ID&gt;.service</Typography.Text>。</div>
+              <div>不会修改 SSH 或防火墙配置；控制服务的 public-url 必须能从目标主机访问。</div>
             </div>
           }
         />
-        <Checkbox checked={changesConfirmed} onChange={(event) => setChangesConfirmed(event.target.checked)}>
-          我已阅读并同意上述目标机配置变更
-        </Checkbox>
+        <Space wrap className="section-gap">
+          <Button type="primary" icon={<ThunderboltOutlined />} onClick={() => void deploy()} loading={provisioning}>
+            {targetWorker ? '测试连接并重新部署' : '测试连接并部署 Worker'}
+          </Button>
+        </Space>
+        <Typography.Paragraph type="secondary" className="form-tip">
+          点击即确认使用测试返回的主机指纹并同意上述目标机变更。
+        </Typography.Paragraph>
+        {showProgress && (
+          <div ref={progressRef}>
+            <Alert
+              className="section-gap"
+              type={installFailed ? 'error' : 'info'}
+              showIcon
+              message={installFailed ? 'Worker 部署未完成' : `正在部署 ${platformLabel(platform)} Worker`}
+              description={
+                <Space direction="vertical" size={6} className="full-width">
+                  <Progress percent={progressPercent} status={installFailed ? 'exception' : 'active'} />
+                  <Typography.Text className="worker-install-message">{progressMessage}</Typography.Text>
+                  <Typography.Text type="secondary" className="tiny-text">
+                    步骤：准备 Worker JAR → SSH 连接并执行安装脚本 → 等待 Worker 注册 → 上线
+                  </Typography.Text>
+                </Space>
+              }
+            />
+          </div>
+        )}
       </Form>
     </Modal>
   );

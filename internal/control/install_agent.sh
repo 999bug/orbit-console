@@ -65,12 +65,57 @@ validate_allowed_roots() {
   fi
 }
 
+resolve_setfacl() {
+  if command -v setfacl >/dev/null 2>&1; then
+    return 0
+  fi
+  local candidate
+  for candidate in /usr/bin/setfacl /bin/setfacl /usr/sbin/setfacl /sbin/setfacl; do
+    if [[ -x "$candidate" ]]; then
+      PATH="$(dirname "$candidate"):$PATH"
+      export PATH
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_setfacl() {
+  if resolve_setfacl; then
+    return 0
+  fi
+  echo "setfacl not found; attempting to install the acl package..." >&2
+  if command -v apt-get >/dev/null 2>&1; then
+    if ! DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1; then
+      echo "warning: apt-get update failed while preparing acl installation; trying existing package lists" >&2
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq acl >&2 || true
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y acl >&2 || true
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y acl >&2 || true
+  elif command -v microdnf >/dev/null 2>&1; then
+    microdnf install -y acl >&2 || true
+  elif command -v zypper >/dev/null 2>&1; then
+    zypper --non-interactive install acl >&2 || true
+  elif command -v apk >/dev/null 2>&1; then
+    apk add --no-cache acl >&2 || true
+  else
+    echo "no supported package manager found to install acl" >&2
+  fi
+  if resolve_setfacl; then
+    echo "acl package installed; setfacl is now available" >&2
+    return 0
+  fi
+  echo "setfacl is required; install the acl package and retry (automatic installation failed)" >&2
+  return 1
+}
+
 configure_permissions() {
   if (( ${#ALLOWED_ROOTS[@]} == 0 )); then
     return
   fi
-  if ! command -v setfacl >/dev/null 2>&1; then
-    echo "setfacl is required; install the acl package and retry" >&2
+  if ! ensure_setfacl; then
     exit 1
   fi
 
