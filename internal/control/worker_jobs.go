@@ -73,6 +73,7 @@ var supportedWorkerOperations = map[string]bool{
 	"kudu.table.drop_prefix":  true,
 	"kudu.table.drop_suffix":  true,
 	"kudu.test.run":           true,
+	"kudu.tables.autocreate":  true,
 	"kudu.compare.run":        true,
 	"kudu.table.replicas":     true,
 }

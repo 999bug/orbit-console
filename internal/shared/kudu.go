@@ -1,23 +1,58 @@
 package shared
 
 type KuduTestActions struct {
-	DeleteRows  bool   `json:"delete_rows"`
-	DeleteCount int    `json:"delete_count"`
-	AddRows     bool   `json:"add_rows"`
-	AddCount    int    `json:"add_count"`
-	AddColumn   bool   `json:"add_column"`
-	ColumnType  string `json:"column_type"`
-	ColumnMode  string `json:"column_mode"`
+	DeleteRows          bool   `json:"delete_rows"`
+	DeleteCount         int    `json:"delete_count"`
+	AddRows             bool   `json:"add_rows"`
+	AddCount            int    `json:"add_count"`
+	AddColumn           bool   `json:"add_column"`
+	ColumnType          string `json:"column_type"`
+	ColumnMode          string `json:"column_mode"`
+	CreateTables        bool   `json:"create_tables,omitempty"`
+	CreateTableDatabase string `json:"create_table_database,omitempty"`
+	CreateTablePrefix   string `json:"create_table_prefix,omitempty"`
+	CreateTableCount    int    `json:"create_table_count,omitempty"`
+	CreateTableRows     int    `json:"create_table_rows,omitempty"`
 }
 
 type KuduTestActionsRequest struct {
-	DeleteRows  *bool   `json:"delete_rows"`
-	DeleteCount *int    `json:"delete_count"`
-	AddRows     *bool   `json:"add_rows"`
-	AddCount    *int    `json:"add_count"`
-	AddColumn   *bool   `json:"add_column"`
-	ColumnType  *string `json:"column_type"`
-	ColumnMode  *string `json:"column_mode"`
+	DeleteRows          *bool   `json:"delete_rows"`
+	DeleteCount         *int    `json:"delete_count"`
+	AddRows             *bool   `json:"add_rows"`
+	AddCount            *int    `json:"add_count"`
+	AddColumn           *bool   `json:"add_column"`
+	ColumnType          *string `json:"column_type"`
+	ColumnMode          *string `json:"column_mode"`
+	CreateTables        *bool   `json:"create_tables"`
+	CreateTableDatabase *string `json:"create_table_database"`
+	CreateTablePrefix   *string `json:"create_table_prefix"`
+	CreateTableCount    *int    `json:"create_table_count"`
+	CreateTableRows     *int    `json:"create_table_rows"`
+}
+
+// KuduAutoCreateRequest 手动批量自动建表请求；未设置的字段由 Worker 按自动设置补齐。
+type KuduAutoCreateRequest struct {
+	Database    string `json:"database,omitempty"`
+	Prefix      string `json:"prefix,omitempty"`
+	Count       int    `json:"count,omitempty"`
+	Rows        int    `json:"rows,omitempty"`
+	NumReplicas int    `json:"num_replicas,omitempty"`
+}
+
+type KuduAutoCreateTable struct {
+	Table   string `json:"table"`
+	Rows    int    `json:"rows"`
+	Failed  int    `json:"failed,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+type KuduAutoCreateResult struct {
+	Tables    []KuduAutoCreateTable `json:"tables"`
+	Requested int                   `json:"requested"`
+	Created   int                   `json:"created"`
+	Inserted  int                   `json:"inserted"`
+	Failed    int                   `json:"failed"`
+	Message   string                `json:"message,omitempty"`
 }
 
 type KuduTestScheduleRequest struct {

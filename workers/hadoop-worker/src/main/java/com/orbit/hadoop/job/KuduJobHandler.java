@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orbit.hadoop.config.KuduRuntime;
 import com.orbit.hadoop.config.KuduRuntimeFactory;
 import com.orbit.hadoop.kudu.KuduConnectionManager;
+import com.orbit.hadoop.model.AutoCreateTableRequest;
+import com.orbit.hadoop.model.AutoCreateTableResult;
 import com.orbit.hadoop.model.ClusterConfig;
 import com.orbit.hadoop.model.CreateTableRequest;
 import com.orbit.hadoop.model.JobCluster;
@@ -57,6 +59,7 @@ public class KuduJobHandler implements JobHandler {
             "kudu.table.columns.drop",
             "kudu.rows.mutate",
             "kudu.test.run",
+            "kudu.tables.autocreate",
             "kudu.compare.run",
             "kudu.table.replicas"
     );
@@ -180,6 +183,10 @@ public class KuduJobHandler implements JobHandler {
                     TestRunRequest request = bind(job, TestRunRequest.class, true);
                     yield testResult(runtime.testActions().run(request, progress), dispatchToken);
                 }
+                case "kudu.tables.autocreate" -> {
+                    AutoCreateTableRequest request = bind(job, AutoCreateTableRequest.class, true);
+                    yield autoCreateResult(runtime.autoTables().create(request, progress), dispatchToken);
+                }
                 case "kudu.compare.run" -> {
                     TableCompareRequest request = bind(job, TableCompareRequest.class, true);
                     JobCluster target = requireTargetCluster(job);
@@ -225,6 +232,14 @@ public class KuduJobHandler implements JobHandler {
         }
         long failed = result.tables().stream().mapToLong(table -> table.failed()).sum();
         return new JobResult("failed", result, "TEST_PARTIAL_FAILURE: " + failed + " failure(s)", dispatchToken);
+    }
+
+    private JobResult autoCreateResult(AutoCreateTableResult result, String dispatchToken) {
+        if (result.failed() == 0) {
+            return success(result, dispatchToken);
+        }
+        return new JobResult("failed", result,
+                "AUTO_CREATE_PARTIAL_FAILURE: " + result.failed() + " failure(s)", dispatchToken);
     }
 
     private JobResult success(Object result, String dispatchToken) {

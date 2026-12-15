@@ -494,11 +494,6 @@ func normalizeTestScheduleRequest(cluster shared.Cluster, request shared.TestSch
 	} else {
 		result.Enabled = true
 	}
-	targets, err := normalizeTestScheduleTargets(cluster, request.Targets)
-	if err != nil {
-		return result, err
-	}
-	result.Targets = targets
 	rawActions := request.Actions
 	if len(rawActions) == 0 || string(rawActions) == "null" {
 		if existing != nil && len(existing.Actions) > 0 {
@@ -512,6 +507,23 @@ func normalizeTestScheduleRequest(cluster shared.Cluster, request shared.TestSch
 		return result, err
 	}
 	result.Actions = actions
+	// Kudu 自动建表动作不依赖已有表，允许只启用自动建表时目标列表为空。
+	targetsOptional := false
+	if cluster.Type == "kudu" {
+		var kuduActions shared.KuduTestActions
+		if json.Unmarshal(actions, &kuduActions) == nil {
+			targetsOptional = kuduActions.CreateTables && !kuduActions.DeleteRows && !kuduActions.AddRows && !kuduActions.AddColumn
+		}
+	}
+	if targetsOptional && len(request.Targets) == 0 {
+		result.Targets = make([]string, 0)
+	} else {
+		targets, err := normalizeTestScheduleTargets(cluster, request.Targets)
+		if err != nil {
+			return result, err
+		}
+		result.Targets = targets
+	}
 	return result, nil
 }
 

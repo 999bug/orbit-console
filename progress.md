@@ -39,3 +39,10 @@
   - 前端：导航按“数据源工作台 / 集群与节点 / 测试与任务 / 主机与变更 / 系统”重组；新增 HDFS 文件、Hive 库表、HBase 表、通用测试调度与任务中心页面；统一目标栏/分节导航/页头/样式与响应式布局；集群表单按类型动态字段，Worker 部署选择平台 JAR；保留旧 Kudu 路由兼容。
   - 验证：`go test ./...` 与 `go vet ./...` 通过；Java 四 profile `mvn test` 全部通过；四 profile `package` 生成 `bin/hadoop-worker-{apache,cdh6,cdp7,fi6.5.1}.jar`（约 196–421 MB）；`bash scripts/build-all.sh` 通过；Playwright 在 1440/768 及 390 宽度完成登录、导航、集群表单、HDFS/Hive/HBase 工作台、测试调度、Worker 与任务中心验证，无控制台错误、无横向溢出（使用 Mock Worker，截图位于临时目录）。
   - 待完成：真实 Apache / CDH6 / CDP7 / FI6.5.1 集群的连接、Kerberos、HA 与 CRUD/定时动作验收（需提供可访问测试集群、Worker 主机、配置文件与 keytab）；按 `docs/hive-platforms.md` 步骤执行 `tests/bigdata-crud-smoke.py` 并回填结果。
+
+## 2026-12-15（自动化与日志）
+- 主机管理“一键添加主机”支持直接填写 SSH 凭据，一次提交自动完成 SSH 验证、创建主机、安装 Agent；可勾选同时部署 Worker。手动输入密码会自动保存为可复用 SSH 凭据，Worker 日志/升级/重新部署可继续使用。
+- Worker 管理统一为“部署 Worker”入口：从主机部署/重新部署自动同步四项能力，修复重新部署时 capabilities 仅 `kudu` 导致 enrollment 403 的问题；Worker 列表新增“日志”按钮，通过主机已保存 SSH 信息拉取 `journalctl`。
+- Worker 安装脚本自动创建 `/etc/orbit-console/keytabs` 目录。
+- Kudu 新增自动建表并填充测试数据：工作台“自动建表”手动批量入口（`kudu.tables.autocreate`）与测试调度动作 `create_tables`；所有参数可选，默认关闭且不预填任何设置，留空使用自动参数。
+- 验证：`go test ./...`、`go vet ./...`、Java Worker 四平台测试、前端 `npm run build` 与单元测试、本地 9099 端口 Playwright UI 冒烟（1440/768 截图）通过。

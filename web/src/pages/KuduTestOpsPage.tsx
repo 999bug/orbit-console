@@ -33,6 +33,7 @@ const DEFAULT_ACTIONS: KuduTestActions = {
   addColumn: false,
   columnType: 'STRING',
   columnMode: 'REPLACE',
+  createTables: false,
 };
 
 interface TestOpsFormValue {
@@ -159,11 +160,14 @@ export function KuduTestOpsPage() {
 
   const validate = (): string | undefined => {
     if (!targets.canOperate || targets.clusterId === undefined) return '请先选择集群和在线 Kudu Worker';
-    if (!selectedTables.length) return '请至少选择一张表';
-    if (selectedTables.length > 50) return '单次最多选择 50 张表';
+    const tableAction = actions.deleteRows || actions.addColumn || actions.addRows;
+    if (tableAction && !selectedTables.length) return '请至少选择一张表';
     if (!enabledTestActions(actions)) return '请至少启用一个测试动作';
+    if (selectedTables.length > 50) return '单次最多选择 50 张表';
     if (actions.deleteRows && (!Number.isInteger(actions.deleteCount) || actions.deleteCount < 1 || actions.deleteCount > 100)) return '删除条数需为 1..100 的整数';
     if (actions.addRows && (!Number.isInteger(actions.addCount) || actions.addCount < 1 || actions.addCount > 100)) return '新增条数需为 1..100 的整数';
+    if (actions.createTables && actions.createTableCount != null && (!Number.isInteger(actions.createTableCount) || actions.createTableCount < 1 || actions.createTableCount > 20)) return '每轮创建表数需为 1..20 的整数';
+    if (actions.createTables && actions.createTableRows != null && (!Number.isInteger(actions.createTableRows) || actions.createTableRows < 1 || actions.createTableRows > 100)) return '每表测试行数需为 1..100 的整数';
     return undefined;
   };
 

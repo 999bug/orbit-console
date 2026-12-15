@@ -34,3 +34,6 @@
 - Java `String.trim()` 会剥掉 U+0000–U+0020 控制字符，路径校验必须在 trim 之前检查控制字符，否则 `"/a\u0001"` 会被误当作合法路径。
 - 前端工作台同一时刻只允许一个运行中作业，Hive 表详情需串行加载 describe/query/partitions，不能用 `Promise.all` 并发触发多个 Worker 作业。
 - Hive HA 的 `zk_quorum` 可留空由 `config_path` 中的 hive-site.xml / hiveclient.properties 补齐；通用测试调度与配置校验需允许该组合，且 FI 默认 ZK 端口 24002、其他平台 2181。
+- Worker 重新部署时控制面必须同步记录 `capabilities` 为脚本写入的四项能力，否则注册会因 `worker capability was not authorized` 被 403 拒绝；Worker 端 403 统一提示导致排查困难。
+- Worker 以 `orbit-worker` 运行且启用 `ProtectHome=true`，Kerberos keytab/krb5.conf 不能放在 `/root`；安装脚本已自动创建 `/etc/orbit-console/keytabs`（`root:orbit-worker 0750`）。
+- Kudu/Python 控制面的 ISO 时间字符串与 SQLite 时区格式差异曾影响状态判断；Worker 心跳超过 45 秒会被计算为 offline，本机 UI 验证 mock Worker 时需要保持心跳。

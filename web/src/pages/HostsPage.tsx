@@ -8,14 +8,13 @@ import { AgentUpgradeButton } from '@/components/AgentUpgradeButton';
 import { AgentVersionTag, agentVersionState } from '@/components/AgentVersionTag';
 import { PageState } from '@/components/PageState';
 import { QuickAddHostModal } from '@/components/QuickAddHostModal';
-import type { QuickAddInstallDraft } from '@/components/QuickAddHostModal';
 import { SshInstallDrawer } from '@/components/SshInstallDrawer';
 import { SSHCredentialModal } from '@/components/SSHCredentialModal';
 import { StatusTag } from '@/components/StatusTag';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
-import type { Host, HostInput, QuickAddHostResult } from '@/types';
+import type { Host, HostInput } from '@/types';
 
 export function HostsPage() {
   const { message, modal } = App.useApp();
@@ -30,7 +29,6 @@ export function HostsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingHost, setEditingHost] = useState<Host>();
   const [enrollHost, setEnrollHost] = useState<Host>();
-  const [installDraft, setInstallDraft] = useState<QuickAddInstallDraft>();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
 
@@ -79,7 +77,6 @@ export function HostsPage() {
     message.success('主机已创建，请继续完成 Agent 注册');
     setFormOpen(false);
     setEditingHost(undefined);
-    setInstallDraft(undefined);
     setEnrollHost(host);
     load();
   };
@@ -90,13 +87,6 @@ export function HostsPage() {
     message.success('主机信息与保护目录已更新');
     setFormOpen(false);
     setEditingHost(undefined);
-    load();
-  };
-
-  const quickAdded = (result: QuickAddHostResult, draft: QuickAddInstallDraft) => {
-    setInstallDraft(draft);
-    setEnrollHost(result.host);
-    setQuickAddOpen(false);
     load();
   };
 
@@ -144,7 +134,7 @@ export function HostsPage() {
             {host.upgrade_state === 'upgraded' && !outdated && <Tag color="success">已升级</Tag>}
             {outdated && canManage && (host.upgrade_ready
               ? <AgentUpgradeButton host={host} label="升级" onUpgraded={load} />
-              : <Button type="link" size="small" icon={<ThunderboltOutlined />} onClick={() => { setInstallDraft(undefined); setEnrollHost(host); }}>升级</Button>)}
+              : <Button type="link" size="small" icon={<ThunderboltOutlined />} onClick={() => setEnrollHost(host)}>升级</Button>)}
           </Space>
         </div>
       );
@@ -159,7 +149,7 @@ export function HostsPage() {
           <Button type="link" size="small" icon={<FolderOpenOutlined />} onClick={() => navigate(`/hosts/${host.id}?tab=files`)}>文件</Button>
           <Button type="link" size="small" icon={<ApartmentOutlined />} onClick={() => navigate(`/hosts/${host.id}?tab=tasks`)}>任务</Button>
           {canManage && <Button type="link" size="small" icon={<EditOutlined />} onClick={() => { setEditingHost(host); setFormOpen(true); }}>编辑</Button>}
-          {canManage && <Button type="link" size="small" icon={<SafetyCertificateOutlined />} onClick={() => { setInstallDraft(undefined); setEnrollHost(host); }}>注册 / 安装</Button>}
+          {canManage && <Button type="link" size="small" icon={<SafetyCertificateOutlined />} onClick={() => setEnrollHost(host)}>注册 / 安装</Button>}
           {canManage && <Button type="link" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(host)}>删除</Button>}
         </Space>
       ),
@@ -203,13 +193,12 @@ export function HostsPage() {
         open={quickAddOpen}
         onClose={() => setQuickAddOpen(false)}
         onManageCredentials={() => setCredentialsOpen(true)}
-        onQuickAdded={quickAdded}
+        onCompleted={() => load()}
       />
       <SSHCredentialModal open={credentialsOpen} onClose={() => setCredentialsOpen(false)} />
       <SshInstallDrawer
         host={enrollHost}
-        draft={installDraft}
-        onClose={() => { setEnrollHost(undefined); setInstallDraft(undefined); }}
+        onClose={() => setEnrollHost(undefined)}
         onProvisioned={load}
       />
     </div>

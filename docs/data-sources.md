@@ -92,6 +92,20 @@ Orbit Console 通过平台匹配的 Java Worker 访问大数据数据源。管�
 | `hive.table.truncate` | `database`, `table`, `confirm` | 清空表 |
 | `hive.test.run` | `targets:[db.table]`, `actions` | 定时动作：插入行、加列、加/删分区、清空表 |
 
+### Kudu 自动建表（`kudu.tables.autocreate`）
+
+Kudu 工作台表清单右上角提供“自动建表”入口，Worker 作业 `kudu.tables.autocreate` 会创建新表并写入测试数据。所有设置均为可选，**默认不设置任何参数**，留空由 Worker 使用自动设置：
+
+| 字段 | 说明 |
+| --- | --- |
+| `database` | 可选，默认 `default`，仅允许字母、数字、下划线和连字符 |
+| `prefix` | 可选，默认 `orbit_auto_`；表名自动追加时间戳和随机后缀 |
+| `count` | 可选，默认 `1`，范围 1–20 |
+| `rows` | 可选，每表写入的测试行数，默认 `5`，范围 1–100 |
+| `num_replicas` | 可选，默认 `1`，允许 1/3/5/7 |
+
+自动表结构固定为 `id INT32`（主键）、`name STRING`、`value INT64`、`payload STRING`、`created_at UNIXTIME_MICROS`。结果为 `tables:[{table,rows,failed,message}]` 与 `requested/created/inserted/failed/message` 汇总。
+
 ### HBase（`hbase.*`）
 
 | 操作 | 关键请求字段 | 说明 |
@@ -117,6 +131,7 @@ Orbit Console 通过平台匹配的 Java Worker 访问大数据数据源。管�
 
 - 参数：`cluster_id`、`targets`、`actions`、`interval_seconds`（60–86400）、可选 `max_runs` / `end_at_ms`、`enabled`。
 - 语义：上一轮完成后等待 `interval_seconds` 再执行下一轮，不补跑错过的轮次；同一调度上一轮未结束时不会重叠执行；无可用在线 Worker 时本轮记为 `SKIPPED`；达到最大次数或结束时间自动暂停。
+- Kudu 动作：`delete_rows` / `delete_count`、`add_column` / `column_type` / `column_mode`、`add_rows` / `add_count`，以及自动创建表 `create_tables`（默认关闭，开启时可不选择已有表）、`create_table_database`、`create_table_prefix`、`create_table_count`（默认 1，1–20）、`create_table_rows`（默认 5，1–100）；`create_tables` 开启后每轮创建新表并填充测试数据，参数留空按自动设置。默认不启用任何动作、不预填任何参数。
 - HDFS 动作：`create_files` / `create_count`、`append_files` / `append_count`、`rename_files` / `rename_count`、`delete_files` / `delete_count`、`min_bytes` / `max_bytes`（默认 16–256 字节，最大 16 MiB）。
 - Hive 动作：`insert_rows` / `insert_count`、`add_column` / `column_type`（`string|int|bigint|double|boolean`）、`add_partition`、`drop_partition`、`truncate`；系统库不能作为目标。
 - HBase 动作：`put_rows` / `put_count`、`delete_rows` / `delete_count`、`add_column_family` / `column_family`（默认 `bk_test`）。

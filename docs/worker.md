@@ -50,33 +50,19 @@ bin/hadoop-worker.jar             # apache 构建副本（兼容）
 
 SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或其他系统软件包。
 
-主机的 Agent 安装包只包含基础 Agent，不含大数据运行时；Worker 在“Worker 管理”页面单独安装，部署时需选择目标集群对应的平台（`apache` / `cdh6` / `cdp7` / `fi6.5.1`）。
+主机的 Agent 安装包只包含基础 Agent，不含大数据运行时；Worker 可在“主机管理 → 一键添加主机”中勾选“同时部署 Worker”随 Agent 一起安装，也可在“Worker 管理 → 部署 Worker”中为已有主机追加部署，部署时需选择目标集群对应的平台（`apache` / `cdh6` / `cdp7` / `fi6.5.1`）。重新部署会自动同步 `kudu,hdfs,hive,hbase` 四项能力。
 
 安装脚本会从 `JAVA_HOME`、SSH 环境的 `PATH`、`/usr/lib/jvm`、`/usr/java`、`/opt` 和 `/usr/local/openjdk-*` 中查找可执行的 Java，并按该顺序选择第一个受支持的 Java 17 或 21 写入 Worker 的 systemd 服务。Java 24+ 已永久移除 Security Manager，Kudu 客户端调用 `Subject.getSubject` 会失败，因此会被跳过；如果只检测到不受支持的版本，安装会直接终止。该过程只检测版本，不会修改系统默认 Java 或 `update-alternatives` 配置。
 
-### 从主机一键安装（推荐）
+### 统一部署入口（推荐）
 
-1. 在“主机管理”中通过 SSH 安装 Agent。安装时会保存 SSH 凭据、地址、指纹和安装目录。
-2. 以管理员进入“Worker 管理”，点击“从主机一键安装”。
-3. 选择 Worker 平台，再选择一台显示“可一键安装”的 Linux 主机。Windows 主机、尚未保存 SSH 安装信息的主机不会开放选择。
-4. 确认目标机变更后开始安装。控制服务复用已保存的 SSH 凭据和指纹，自动创建或复用与该主机关联的 Worker 记录，轮换注册令牌并执行安装脚本。
+1. 在“主机管理”点击“一键添加主机”：可直接填写 SSH 用户名、密码和 sudo 密码，也可选择已保存凭据；一次提交自动完成 SSH 验证、创建主机并安装 Agent。勾选“同时部署 Worker”并选择平台后，会继续在后台部署 Worker。
+2. 也可以先通过 SSH 安装 Agent，再到“Worker 管理”点击“部署 Worker”：选择 Linux 主机和平台即可。手动机器添加时保存的 SSH 密码会自动记为可复用凭据，供后续升级、日志和重新部署使用。
+3. 控制服务复用已保存的 SSH 凭据和指纹，自动创建或复用与该主机关联的 Worker 记录并同步全部能力，轮换注册令牌后执行安装脚本。
 
-安装请求提交后立即返回，SSH 安装和注册等待在后台执行，不阻塞页面。Worker 列表会显示“后台安装中”；成功后可正常使用，失败时显示“安装失败”并保留脱敏后的错误信息，可重试。
+安装请求提交后立即返回，SSH 安装和注册等待在后台执行，不阻塞页面。Worker 列表会显示“后台安装中”；成功后可正常使用，失败时显示“安装失败”并保留脱敏后的错误信息，可重试。Worker 列表每行提供“日志”按钮，通过主机已保存的 SSH 信息读取最近 `journalctl -u orbit-console-worker@<ID>` 输出。
 
-安装成功后 Worker 名称默认取主机名称，并记录 `host_id` 关联。对已安装的主机再次执行会复用同一条 Worker 记录并重新部署。
-
-### 手动添加 Worker
-
-适用于目标机未登记到“主机管理”的情况：
-
-1. 以管理员进入“Worker 管理”。
-2. 点击“手动添加 Worker”，选择平台 JAR。
-3. 填写 Worker 名称、SSH 地址、端口和认证方式，或选择已保存凭据。
-4. 确认安装目录，默认 `/opt/orbit-console`。
-5. 点击“测试连接并获取指纹”，通过可信渠道核对 SHA256 指纹。
-6. 勾选指纹确认，阅读目标机变更清单并勾选同意。
-7. 点击“确认指纹并添加部署”。
-8. 等待控制服务分发 JAR、启动 systemd 服务，并确认 Worker 完成注册与心跳。
+安装成功后 Worker 名称默认取主机名称，并记录 `host_id` 关联。对已安装的主机再次执行会复用同一条 Worker 记录并重新部署；已有手动添加的 Worker 记录仍可在列表中点击“重新部署”补充 SSH 信息。
 
 未同时确认指纹和目标机变更时，前端不会启用部署按钮，后端也会拒绝请求。
 
@@ -125,6 +111,7 @@ Kudu 支持：
 - 可取消的维护任务、进度上报与资源冲突保护
 - 单表、按逻辑库、按恢复前缀的表结构与数据比对
 - 随机删行、测试列添加/替换、生成行写入及定时测试调度
+- 自动创建测试表并填充测试数据（工作台手动触发或测试调度每轮执行，默认关闭且参数留空自动设置）
 - 修改副本数入口；当前 Kudu Client 1.17.1 不支持，返回 UNSUPPORTED
 
 ## Kerberos 认证
@@ -141,10 +128,9 @@ Kudu 支持：
 部署与配置注意事项：
 
 - Keytab 由管理员在 Worker 主机本地准备，控制面不保存 keytab 内容，也不会通过 SSH 下发 keytab。HDFS / Hive / HBase 的 keytab 与 krb5.conf 同样在 Worker 主机本地准备，需保证 `orbit-worker` 账号可读。
-- Worker 以 `orbit-worker` 账号运行，systemd 单元启用 `ProtectSystem=strict` 与 `ProtectHome=true`，不能读取 `/home`、`/root` 下的文件。建议在 Worker 主机创建单独目录并授权：
+- Worker 以 `orbit-worker` 账号运行，systemd 单元启用 `ProtectSystem=strict` 与 `ProtectHome=true`，不能读取 `/home`、`/root` 下的文件。安装脚本会自动创建标准目录 `/etc/orbit-console/keytabs`（`root:orbit-worker`，`0750`）；将 keytab 复制进去并授予只读权限即可：
 
 ```bash
-sudo install -d -o root -g orbit-worker -m 0750 /etc/orbit-console/keytabs
 sudo install -o root -g orbit-worker -m 0640 /path/to/orbit.keytab /etc/orbit-console/keytabs/orbit.keytab
 ```
 

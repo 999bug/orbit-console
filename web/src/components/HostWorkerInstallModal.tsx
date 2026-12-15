@@ -145,7 +145,7 @@ export function HostWorkerInstallModal({ open, onClose, onInstalled }: HostWorke
   return (
     <Modal
       open={open}
-      title={<span><CloudDownloadOutlined /> 从主机一键安装 Worker</span>}
+      title={<span><CloudDownloadOutlined /> 部署 Worker</span>}
       width={760}
       onCancel={onClose}
       maskClosable={!installing}
@@ -168,7 +168,7 @@ export function HostWorkerInstallModal({ open, onClose, onInstalled }: HostWorke
         type="info"
         showIcon
         message="复用主机已保存的 SSH 安装信息"
-        description="主机管理安装 Agent 时不会附带大数据运行时；这里只为选中的 Linux 主机追加 Worker，并按所选平台下发对应 JAR。未保存 SSH 安装信息的主机，请先在主机管理中完成一次 SSH 安装。"
+        description="选择已安装 Agent 的 Linux 主机和平台，自动复用 SSH 凭据与指纹并后台部署 Worker，同时同步四项能力。没有保存 SSH 信息的主机请先在主机管理中通过 SSH 安装 Agent。"
       />
       <Space className="section-gap-small" wrap>
         <Typography.Text>Worker 平台</Typography.Text>

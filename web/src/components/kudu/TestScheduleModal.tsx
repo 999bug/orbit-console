@@ -52,18 +52,21 @@ export function TestScheduleModal({ clusterId, schedule, tables, defaultTables, 
     setError(undefined);
     let endAtMs: number | null = null;
     try {
-      if (!current.tables.length) throw new Error('请至少选择一张表');
+      const tableAction = current.actions.deleteRows || current.actions.addColumn || current.actions.addRows;
+      if (tableAction && !current.tables.length) throw new Error('请至少选择一张表');
       if (current.tables.length > 50) throw new Error('单次最多选择 50 张表');
       if (!enabledTestActions(current.actions)) throw new Error('请至少启用一个测试动作');
       if (current.actions.deleteRows && (!Number.isInteger(current.actions.deleteCount) || current.actions.deleteCount < 1 || current.actions.deleteCount > 100)) throw new Error('删除条数需为 1..100 的整数');
       if (current.actions.addRows && (!Number.isInteger(current.actions.addCount) || current.actions.addCount < 1 || current.actions.addCount > 100)) throw new Error('新增条数需为 1..100 的整数');
+      if (current.actions.createTables && current.actions.createTableCount != null && (!Number.isInteger(current.actions.createTableCount) || current.actions.createTableCount < 1 || current.actions.createTableCount > 20)) throw new Error('每轮创建表数需为 1..20 的整数');
+      if (current.actions.createTables && current.actions.createTableRows != null && (!Number.isInteger(current.actions.createTableRows) || current.actions.createTableRows < 1 || current.actions.createTableRows > 100)) throw new Error('每表测试行数需为 1..100 的整数');
       if (!Number.isInteger(current.interval_seconds) || current.interval_seconds < 60 || current.interval_seconds > 86400) throw new Error('执行间隔需为 60..86400 秒的整数');
       if (current.max_runs !== null && current.max_runs !== undefined && (!Number.isInteger(current.max_runs) || current.max_runs < 1 || current.max_runs > 10000)) throw new Error('最多执行次数需为 1..10000 的整数');
       if (current.endAt) {
         endAtMs = new Date(current.endAt).getTime();
         if (!Number.isFinite(endAtMs) || endAtMs <= Date.now()) throw new Error('结束时间必须晚于当前时间');
       }
-      if (current.enabled && !acknowledged) throw new Error('请确认调度会真实删除或修改所选表');
+      if (current.enabled && !acknowledged) throw new Error('请确认调度会真实删除、修改或创建表');
     } catch (reason) {
       const text = reason instanceof Error ? reason.message : '调度配置无效';
       setError(text);
@@ -133,8 +136,8 @@ export function TestScheduleModal({ clusterId, schedule, tables, defaultTables, 
           </Col>
         </Row>
         <Form.Item name="endAt" label="结束时间（可选）"><Input type="datetime-local" style={{ width: 260 }} /></Form.Item>
-        <Form.Item name="tables" label="选择表（最多 50 张）" rules={[{ required: true, message: '请选择表' }]}>
-          <Select mode="multiple" allowClear showSearch optionFilterProp="label" placeholder="搜索并选择多张表" options={options} maxTagCount="responsive" />
+        <Form.Item name="tables" label="选择表（最多 50 张，仅删除/加列/新增行动作需要）" extra="只启用「自动创建表」时可留空，新表由自动建表动作创建。">
+          <Select mode="multiple" allowClear showSearch optionFilterProp="label" placeholder="搜索并选择多张表（仅自动建表可留空）" options={options} maxTagCount="responsive" />
         </Form.Item>
         <div className="form-section-title">测试动作</div>
         <TestActionFields form={form} />
@@ -144,7 +147,7 @@ export function TestScheduleModal({ clusterId, schedule, tables, defaultTables, 
           <Typography.Text type="secondary" className="mono tiny-text">{(values?.tables ?? []).slice(0, 8).join('、')}</Typography.Text>
         </div>
         <Checkbox checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} className="section-gap-small">
-          我确认此调度启用后会按固定顺序真实删除、修改或新增所选表的数据 / 结构。
+          我确认此调度启用后会按固定顺序真实删除、修改所选表的数据 / 结构，并创建自动建表动作生成的新表与测试数据。
         </Checkbox>
         <div className="modal-actions">
           <Button onClick={onClose} disabled={saving}>取消</Button>

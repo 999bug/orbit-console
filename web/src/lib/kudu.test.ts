@@ -71,7 +71,7 @@ test('job progress units distinguish truncate rows from dropped tables', () => {
 test('schedule actions convert between UI camelCase and API snake_case', () => {
   const actions = testActionsToSchedule({
     deleteRows: true, deleteCount: 3, addRows: true, addCount: 7,
-    addColumn: true, columnType: 'INT64', columnMode: 'ONCE',
+    addColumn: true, columnType: 'INT64', columnMode: 'ONCE', createTables: false,
   });
   assert.deepEqual(actions, {
     delete_rows: true, delete_count: 3, add_rows: true, add_count: 7,

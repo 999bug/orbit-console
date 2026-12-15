@@ -2,7 +2,7 @@
   <img src="docs/assets/readme/hero.svg" alt="Orbit Console · 面向 Linux / Windows 主机的受控文件变更控制台" width="100%" />
   <br /><br />
 
-  <a href="https://github.com/999bug/orbit-console/releases/tag/v0.2.0"><img alt="release v0.2.0" src="https://img.shields.io/badge/release-v0.2.0-6366f1?style=flat-square"></a>
+  <a href="https://github.com/999bug/orbit-console/releases/tag/v0.3.0"><img alt="release v0.3.0" src="https://img.shields.io/badge/release-v0.3.0-6366f1?style=flat-square"></a>
   <a href="https://go.dev/"><img alt="Go 1.24+" src="https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white"></a>
   <a href="https://react.dev/"><img alt="React 18" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black"></a>
   <a href="https://www.sqlite.org/"><img alt="Data-SQLite" src="https://img.shields.io/badge/Data-SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white"></a>
@@ -107,7 +107,7 @@ docker run -d --name orbit-console --restart unless-stopped \
   -v /opt/orbit-console/data:/data \
   -e ORBITCONSOLE_PUBLIC_URL=http://<控制机IP>:8080 \
   -e ORBITCONSOLE_ADMIN_PASSWORD='change-me' \
-  ghcr.io/999bug/orbit-console:v0.2.0
+  ghcr.io/999bug/orbit-console:v0.3.0
 ```
 
 <details>
@@ -115,7 +115,7 @@ docker run -d --name orbit-console --restart unless-stopped \
 
 - 镜像以 UID/GID `10001`（`orbit`）运行，宿主机目录必须对该用户可写；`/data` 保存 SQLite 数据库与加密材料，删除容器或更新镜像不会丢失数据。
 - 镜像支持 linux/amd64 与 linux/arm64，包含控制服务、各平台 Agent 与四平台 Hadoop Worker JAR；由于内置四份平台 JAR，镜像体积较大（apache/cdh6/cdp7/fi6.5.1 合计约 1 GB），首次拉取需要预留磁盘与时间。
-- 生产环境请把 `latest` 换成固定版本标签（例如 `v0.2.0`）；SELinux 主机给挂载加 `:Z`；Windows/macOS 的 Docker Desktop 请把宿主机路径换成实际目录。
+- 生产环境请把 `latest` 换成固定版本标签（例如 `v0.3.0`）；SELinux 主机给挂载加 `:Z`；Windows/macOS 的 Docker Desktop 请把宿主机路径换成实际目录。
 - `ORBITCONSOLE_PUBLIC_URL` 必须是目标主机能访问到的控制服务地址；未设置 `ORBITCONSOLE_ADMIN_PASSWORD` 时，首次启动的随机密码见 `docker logs orbit-console`。
 - 升级时保留数据目录，按 [Docker 更新镜像](docs/deployment.md#更新镜像) 替换版本标签；标准单容器部署也可以使用 [一键更新脚本](docs/deployment.md#一键更新脚本)。数据库表结构迁移在启动时自动执行。
 - 备份直接针对宿主机目录，例如 `rsync -a /opt/orbit-console/data/ /backup/orbit-console/`；恢复时先停止容器，回填目录后再启动。
@@ -424,10 +424,10 @@ orbit-console/
 
 ## 📦 版本与发布
 
-当前版本 **v0.2.0** — [Release Notes](https://github.com/999bug/orbit-console/releases/tag/v0.2.0)。项目仍处于 **0.x** 阶段，API 路径与数据结构可能调整。
+当前版本 **v0.3.0** — [Release Notes](https://github.com/999bug/orbit-console/releases/tag/v0.3.0)。项目仍处于 **0.x** 阶段，API 路径与数据结构可能调整。
 
 - 发布通过 GitHub Actions 手动触发：测试 → 构建 → 打包 / 镜像 → 发布，产物包括 Windows amd64、Linux amd64 / arm64 发布包、四平台 `hadoop-worker_<版本>_<platform>.jar`、`SHA256SUMS` 与多架构容器镜像。
-- 容器镜像：`ghcr.io/999bug/orbit-console:v0.2.0`，支持 linux/amd64 与 linux/arm64；非预发布版本会同步更新 `latest`。
+- 容器镜像：`ghcr.io/999bug/orbit-console:v0.3.0`，支持 linux/amd64 与 linux/arm64；非预发布版本会同步更新 `latest`。
 - Windows 二进制未签名，首次运行会出现 SmartScreen 提示；首次推送镜像后，需在仓库 Packages 页面把包可见性设为 Public，匿名 `docker pull` 才能成功。
 - 发布包不包含真实配置或凭据，只包含 `configs/orbit-console.env.example`；下载后可用 `sha256sum -c SHA256SUMS` 校验。
 - 发布细节、产物校验与回滚见 [发布流程](docs/release.md)。

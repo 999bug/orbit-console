@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orbit.hadoop.kudu.KuduConnectionManager;
 import com.orbit.hadoop.kudu.KuduSessionTemplate;
 import com.orbit.hadoop.model.ClusterConfig;
+import com.orbit.hadoop.service.AutoTableService;
 import com.orbit.hadoop.service.ClusterStatusService;
 import com.orbit.hadoop.service.DdlService;
 import com.orbit.hadoop.service.MasterWebUiClient;
@@ -29,6 +30,7 @@ public class KuduRuntime implements AutoCloseable {
     private final KuduSessionTemplate sessionTemplate;
     private final MaintenanceService maintenance;
     private final TestActionService testActions;
+    private final AutoTableService autoTables;
     private final TableCompareService compare;
 
     public KuduRuntime(ClusterConfig config, KuduProperties props, ObjectMapper mapper) {
@@ -48,6 +50,7 @@ public class KuduRuntime implements AutoCloseable {
         this.status = new ClusterStatusService(connection, webUi, config);
         this.maintenance = new MaintenanceService(connection, props);
         this.testActions = new TestActionService(connection, ddl, sessionTemplate, props);
+        this.autoTables = new AutoTableService(connection, ddl, sessionTemplate);
         this.compare = new TableCompareService(props);
     }
 
@@ -89,6 +92,10 @@ public class KuduRuntime implements AutoCloseable {
 
     public TestActionService testActions() {
         return testActions;
+    }
+
+    public AutoTableService autoTables() {
+        return autoTables;
     }
 
     public TableCompareService compare() {

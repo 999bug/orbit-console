@@ -51,14 +51,24 @@ export interface QuickAddHostInput {
   name: string;
   description: string;
   allowed_roots: string[];
-  credential_id: number;
+  credential_id?: number;
   address: string;
   port: number;
+  username?: string;
+  password?: string;
+  sudo_password?: string;
+  install_agent?: boolean;
+  install_root?: string;
+  deploy_worker?: boolean;
+  platform?: string;
+  changes_confirmed?: boolean;
 }
 
 export interface QuickAddHostResult {
   host: Host;
   ssh_test: SSHTestResult;
+  agent_installed?: boolean;
+  worker?: Worker;
 }
 
 export interface TaskStep {
@@ -330,6 +340,13 @@ export interface WorkerProvisionResult {
   ok: boolean;
   output?: string;
   worker: Worker;
+}
+
+export interface WorkerLogs {
+  worker_id: number;
+  unit: string;
+  lines: number;
+  content: string;
 }
 
 export interface KuduJobProgress {
@@ -660,6 +677,11 @@ export interface KuduTestActions {
   addColumn: boolean;
   columnType: string;
   columnMode: 'REPLACE' | 'ONCE';
+  createTables: boolean;
+  createTableDatabase?: string;
+  createTablePrefix?: string;
+  createTableCount?: number;
+  createTableRows?: number;
 }
 
 export interface KuduTestRunRequest {
@@ -675,6 +697,35 @@ export interface KuduTestScheduleActions {
   add_column: boolean;
   column_type: string;
   column_mode: 'REPLACE' | 'ONCE';
+  create_tables?: boolean;
+  create_table_database?: string;
+  create_table_prefix?: string;
+  create_table_count?: number;
+  create_table_rows?: number;
+}
+
+export interface KuduAutoCreateRequest {
+  database?: string;
+  prefix?: string;
+  count?: number;
+  rows?: number;
+  num_replicas?: number;
+}
+
+export interface KuduAutoCreateTableResult {
+  table: string;
+  rows: number;
+  failed?: number;
+  message?: string;
+}
+
+export interface KuduAutoCreateResult {
+  tables: KuduAutoCreateTableResult[];
+  requested: number;
+  created: number;
+  inserted: number;
+  failed: number;
+  message?: string;
 }
 
 export interface KuduTestScheduleInput {

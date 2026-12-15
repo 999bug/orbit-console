@@ -171,7 +171,7 @@ func TestProvisionWorkerDeploysRegistersAndAuditsWithoutSecrets(t *testing.T) {
 		payload, err := json.Marshal(shared.WorkerEnrollRequest{
 			EnrollmentToken: token,
 			Name:            worker.Name,
-			Capabilities:    []string{"kudu"},
+			Capabilities:    []string{"kudu", "hdfs", "hive", "hbase"},
 			WorkerInfo:      shared.WorkerInfo{Version: "test", Hostname: "worker-host", OS: "linux", Arch: "amd64"},
 		})
 		if err != nil {
@@ -242,6 +242,9 @@ func TestProvisionWorkerDeploysRegistersAndAuditsWithoutSecrets(t *testing.T) {
 	provisioned = result.Worker
 	if !result.OK || !provisioned.Enrolled || provisioned.Status != "online" {
 		t.Fatalf("unexpected provision result: %s", body)
+	}
+	if len(provisioned.Capabilities) != 4 || !workerHasCapability(provisioned, "hdfs") || !workerHasCapability(provisioned, "hbase") {
+		t.Fatalf("provision must synchronize all worker capabilities: %+v", provisioned.Capabilities)
 	}
 	var usedAt time.Time
 	if err := server.db.QueryRow(`SELECT enrollment_used_at FROM workers WHERE id = ?`, worker.ID).Scan(&usedAt); err != nil || usedAt.IsZero() {

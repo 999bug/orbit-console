@@ -193,7 +193,12 @@ func workerJobResourceRequirements(cluster shared.Cluster, operation string, pay
 			return nil, invalidJob("invalid test payload")
 		}
 		if len(request.Tables) == 0 {
-			return nil, invalidJob("at least one table is required")
+			var actions shared.KuduTestActions
+			_ = json.Unmarshal(request.Actions, &actions)
+			if !actions.CreateTables {
+				return nil, invalidJob("at least one table is required")
+			}
+			return nil, nil
 		}
 		if len(request.Tables) > kuduTestMaxTables {
 			return nil, invalidJob(fmt.Sprintf("at most %d tables can be tested", kuduTestMaxTables))
@@ -207,6 +212,15 @@ func workerJobResourceRequirements(cluster shared.Cluster, operation string, pay
 			locks = append(locks, kuduResourceRequirement{ClusterID: clusterID, Key: key})
 		}
 		return locks, nil
+	case "kudu.tables.autocreate":
+		var request shared.KuduAutoCreateRequest
+		if err := json.Unmarshal(payload, &request); err != nil {
+			return nil, invalidJob("invalid auto create payload")
+		}
+		if _, err := normalizeKuduAutoCreateRequest(request); err != nil {
+			return nil, invalidJob(err.Error())
+		}
+		return nil, nil
 	default:
 		return nil, nil
 	}

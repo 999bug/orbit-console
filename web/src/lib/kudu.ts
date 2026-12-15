@@ -38,6 +38,7 @@ export const KUDU_OPERATIONS = {
   dropSuffix: 'kudu.table.drop_suffix',
   replicas: 'kudu.table.replicas',
   testRun: 'kudu.test.run',
+  autoCreateTables: 'kudu.tables.autocreate',
   compareRun: 'kudu.compare.run',
 } as const;
 
@@ -284,6 +285,7 @@ export function operationLabel(operation: string): string {
     'kudu.table.drop_suffix': '按后缀删表',
     'kudu.table.replicas': '修改副本数',
     'kudu.test.run': '测试动作',
+    'kudu.tables.autocreate': '自动建表',
     'kudu.compare.run': '表比对',
     'kudu.tables.list': '加载表清单',
     'kudu.table.describe': '读取表结构',
@@ -421,15 +423,22 @@ export function testActionSummary(actions: KuduTestActions): string[] {
   if (actions.deleteRows) parts.push(`每表删除 ${actions.deleteCount} 行`);
   if (actions.addColumn) parts.push(`每表添加 ${actions.columnType} 测试列（${actions.columnMode === 'REPLACE' ? '替换上轮' : '只加一次'}）`);
   if (actions.addRows) parts.push(`每表新增 ${actions.addCount} 行`);
+  if (actions.createTables) {
+    const count = actions.createTableCount ?? 1;
+    const rows = actions.createTableRows ?? 5;
+    const prefix = actions.createTablePrefix?.trim();
+    const database = actions.createTableDatabase?.trim();
+    parts.push(`自动创建 ${count} 张表并写入 ${rows} 行测试数据${database ? `（库 ${database}）` : ''}${prefix ? `（前缀 ${prefix}）` : ''}`);
+  }
   return parts;
 }
 
 export function enabledTestActions(actions: KuduTestActions): number {
-  return [actions.deleteRows, actions.addColumn, actions.addRows].filter(Boolean).length;
+  return [actions.deleteRows, actions.addColumn, actions.addRows, actions.createTables].filter(Boolean).length;
 }
 
 export function testActionsToSchedule(actions: KuduTestActions): KuduTestScheduleActions {
-  return {
+  const result: KuduTestScheduleActions = {
     delete_rows: actions.deleteRows,
     delete_count: actions.deleteCount,
     add_rows: actions.addRows,
@@ -438,6 +447,14 @@ export function testActionsToSchedule(actions: KuduTestActions): KuduTestSchedul
     column_type: actions.columnType,
     column_mode: actions.columnMode,
   };
+  if (actions.createTables) {
+    result.create_tables = true;
+    if (actions.createTableDatabase?.trim()) result.create_table_database = actions.createTableDatabase.trim();
+    if (actions.createTablePrefix?.trim()) result.create_table_prefix = actions.createTablePrefix.trim();
+    if (actions.createTableCount !== undefined && actions.createTableCount !== null) result.create_table_count = actions.createTableCount;
+    if (actions.createTableRows !== undefined && actions.createTableRows !== null) result.create_table_rows = actions.createTableRows;
+  }
+  return result;
 }
 
 export function testActionsFromSchedule(actions: KuduTestScheduleActions): KuduTestActions {
@@ -449,5 +466,10 @@ export function testActionsFromSchedule(actions: KuduTestScheduleActions): KuduT
     addColumn: actions.add_column,
     columnType: actions.column_type,
     columnMode: actions.column_mode,
+    createTables: Boolean(actions.create_tables),
+    createTableDatabase: actions.create_table_database ?? '',
+    createTablePrefix: actions.create_table_prefix ?? '',
+    createTableCount: actions.create_table_count,
+    createTableRows: actions.create_table_rows,
   };
 }

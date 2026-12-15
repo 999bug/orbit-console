@@ -1,4 +1,4 @@
-import { CloudDownloadOutlined, DatabaseOutlined, DeleteOutlined, KeyOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { CloudDownloadOutlined, DatabaseOutlined, DeleteOutlined, FileTextOutlined, KeyOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Card, Input, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -8,6 +8,7 @@ import { PageState } from '@/components/PageState';
 import { SSHCredentialModal } from '@/components/SSHCredentialModal';
 import { StatusTag } from '@/components/StatusTag';
 import { WorkerDeployModal } from '@/components/WorkerDeployModal';
+import { WorkerLogsModal } from '@/components/WorkerLogsModal';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { platformLabel } from '@/lib/datasource';
@@ -26,6 +27,7 @@ export function WorkersPage() {
   const [deployWorker, setDeployWorker] = useState<Worker>();
   const [installOpen, setInstallOpen] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
+  const [logsWorker, setLogsWorker] = useState<Worker>();
 
   const load = useCallback(() => {
     const controller = new AbortController();
@@ -61,12 +63,25 @@ export function WorkersPage() {
     return workers.filter((worker) => [worker.name, worker.hostname, worker.os, worker.arch, worker.platform, ...worker.capabilities].some((value) => value?.toLowerCase().includes(keyword)));
   }, [workers, search]);
 
-  const openCreate = () => {
-    setDeployWorker(undefined);
-    setDeployOpen(true);
-  };
-
   const openDeploy = (worker: Worker) => {
+    if (worker.host_id) {
+      modal.confirm({
+        title: `重新部署 Worker「${worker.name}」？`,
+        content: `将复用主机 #${worker.host_id} 已保存的 SSH 凭据和指纹，按 ${platformLabel(worker.platform || 'apache')} 平台后台重新安装并同步全部能力，会轮换注册令牌并重启服务。`,
+        okText: '重新部署',
+        onOk: async () => {
+          try {
+            const result = await api.provisionHostWorker(worker.host_id!, worker.platform || undefined);
+            message.success(`已提交后台重新部署：${result.worker.name}`);
+            load();
+          } catch (reason) {
+            message.error(reason instanceof Error ? reason.message : '重新部署提交失败');
+            throw reason;
+          }
+        },
+      });
+      return;
+    }
     setDeployWorker(worker);
     setDeployOpen(true);
   };
@@ -151,6 +166,7 @@ export function WorkersPage() {
       fixed: 'right',
       render: (_, worker) => (
         <Space size={0} wrap>
+          {canManage && <Button type="link" size="small" icon={<FileTextOutlined />} onClick={() => setLogsWorker(worker)}>日志</Button>}
           {canManage && <Button type="link" size="small" icon={<ThunderboltOutlined />} onClick={() => openDeploy(worker)}>{worker.enrolled ? '重新部署' : '一键部署'}</Button>}
           {canManage && <Button type="link" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(worker)}>删除</Button>}
         </Space>
@@ -169,16 +185,15 @@ export function WorkersPage() {
           <Link to="/clusters" className="ant-btn ant-btn-default"><DatabaseOutlined />集群管理</Link>
           <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
           {canManage && <Button icon={<KeyOutlined />} onClick={() => setCredentialsOpen(true)}>SSH 凭据</Button>}
-          {canManage && <Button icon={<PlusOutlined />} onClick={openCreate}>手动添加 Worker</Button>}
-          {canManage && <Button type="primary" icon={<CloudDownloadOutlined />} onClick={() => setInstallOpen(true)}>从主机一键安装</Button>}
+          {canManage && <Button type="primary" icon={<CloudDownloadOutlined />} onClick={() => setInstallOpen(true)}>部署 Worker</Button>}
         </Space>
       </div>
       <Alert
         className="section-gap-small"
         type="info"
         showIcon
-        message="自动部署前提"
-        description="推荐从主机管理选择主机一键安装：复用已保存的 SSH 凭据和指纹，并按集群平台下载对应的 Worker JAR。目标 Linux 主机需要预装 Java 17 或 21、curl 和 systemd，并能访问控制服务的 public-url；不会自动安装系统软件包。"
+        message="统一部署入口"
+        description="选择一台已通过 SSH 安装 Agent 的 Linux 主机和平台即可部署或重新部署 Worker：自动复用已保存的 SSH 凭据与指纹、自动同步全部能力并后台安装。目标主机需预装 Java 17 或 21、curl 和 systemd，并能访问控制服务的 public-url。"
       />
       <Card className="content-card" variant="borderless">
         <div className="list-toolbar">
@@ -209,6 +224,7 @@ export function WorkersPage() {
         />
       )}
       <SSHCredentialModal open={credentialsOpen} onClose={() => setCredentialsOpen(false)} />
+      {logsWorker && <WorkerLogsModal worker={logsWorker} onClose={() => setLogsWorker(undefined)} />}
     </div>
   );
 }

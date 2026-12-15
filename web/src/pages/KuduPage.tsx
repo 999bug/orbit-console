@@ -37,6 +37,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AddColumnModal } from '@/components/kudu/AddColumnModal';
 import { AdvancedTab } from '@/components/kudu/AdvancedTab';
+import { AutoCreateTablesModal } from '@/components/kudu/AutoCreateTablesModal';
 import { CreateTableModal } from '@/components/kudu/CreateTableModal';
 import { DropPatternModal } from '@/components/kudu/DropPatternModal';
 import { KuduSectionNav } from '@/components/kudu/KuduSectionNav';
@@ -51,6 +52,8 @@ import { createIdempotencyKey, isKuduWorker, isSystemTableSummary, KUDU_OPERATIO
 import type {
   Cluster,
   Job,
+  KuduAutoCreateRequest,
+  KuduAutoCreateResult,
   KuduClusterStatus,
   KuduColumnDef,
   KuduCreateTableRequest,
@@ -180,6 +183,7 @@ export function KuduPage() {
   const [editor, setEditor] = useState<RowEditorState>();
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [autoCreateOpen, setAutoCreateOpen] = useState(false);
   const [addColumnOpen, setAddColumnOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<string>();
@@ -465,6 +469,13 @@ export function KuduPage() {
     await runOperation('创建表', 'kudu.table.create', request);
     setCreateOpen(false);
     message.success(`建表任务已完成：${request.name}`);
+    await loadTables();
+  };
+
+  const autoCreateTables = async (request: KuduAutoCreateRequest) => {
+    const result = await runOperation<KuduAutoCreateResult>('自动建表', KUDU_OPERATIONS.autoCreateTables, request);
+    setAutoCreateOpen(false);
+    message.success(result.message || `已创建 ${result.created ?? 0} 张表并写入 ${result.inserted ?? 0} 行测试数据`);
     await loadTables();
   };
 
@@ -813,6 +824,7 @@ export function KuduPage() {
                 >
                   <Button danger size="small" disabled={!canOperate || Boolean(busyOperation)}>批量删除<DownOutlined /></Button>
                 </Dropdown>
+                <Button icon={<ThunderboltOutlined />} size="small" disabled={!canOperate || Boolean(busyOperation)} onClick={() => setAutoCreateOpen(true)}>自动建表</Button>
                 <Button type="primary" icon={<PlusOutlined />} size="small" disabled={!canOperate || Boolean(busyOperation)} onClick={() => setCreateOpen(true)}>新建表</Button>
               </Space>
             )}
@@ -1070,6 +1082,7 @@ export function KuduPage() {
         onSubmit={submitPattern}
       />
       <CreateTableModal open={createOpen} onClose={() => setCreateOpen(false)} onSubmit={createTable} />
+      <AutoCreateTablesModal open={autoCreateOpen} onClose={() => setAutoCreateOpen(false)} onSubmit={autoCreateTables} />
       <AddColumnModal open={addColumnOpen} onClose={() => setAddColumnOpen(false)} onSubmit={addColumn} />
       <RowEditorDrawer
         open={Boolean(editor && detail)}

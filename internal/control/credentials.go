@@ -137,6 +137,56 @@ func (s *Server) handleDeleteSSHCredential(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// createAutoSSHCredential 为快速添加主机时手动输入的 SSH 密码生成可复用的凭据记录。
+func (s *Server) createAutoSSHCredential(baseName, username, password, sudoPassword string, port int) (sshCredential, error) {
+	if port <= 0 {
+		port = 22
+	}
+	baseName = strings.TrimSpace(baseName)
+	if baseName == "" {
+		baseName = "auto-ssh"
+	}
+	if len(baseName) > 80 {
+		baseName = baseName[:80]
+	}
+	var lastErr error
+	for attempt := 0; attempt < 20; attempt++ {
+		name := baseName
+		if attempt > 0 {
+			name = fmt.Sprintf("%s-%d", baseName, attempt+1)
+		}
+		var existing int64
+		err := s.db.QueryRow(`SELECT id FROM ssh_credentials WHERE name = ?`, name).Scan(&existing)
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return sshCredential{}, err
+		}
+		passwordCiphertext, err := s.encryptCredentialSecret(password)
+		if err != nil {
+			return sshCredential{}, err
+		}
+		sudoCiphertext, err := s.encryptCredentialSecret(sudoPassword)
+		if err != nil {
+			return sshCredential{}, err
+		}
+		now := time.Now().UTC()
+		result, err := s.db.Exec(`INSERT INTO ssh_credentials(name, username, password_ciphertext, sudo_password_ciphertext, port, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+			name, username, passwordCiphertext, sudoCiphertext, port, now, now)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		id, _ := result.LastInsertId()
+		return sshCredential{ID: id, Name: name, Username: username, Port: port, Password: password, SudoPassword: sudoPassword, CreatedAt: now, UpdatedAt: now}, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("failed to allocate SSH credential name")
+	}
+	return sshCredential{}, lastErr
+}
+
 func (s *Server) credentialByID(id int64) (sshCredential, error) {
 	var credential sshCredential
 	var passwordCiphertext, sudoCiphertext []byte

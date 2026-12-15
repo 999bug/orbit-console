@@ -120,7 +120,9 @@ func (s *Server) handleProvisionWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create enrollment token")
 		return
 	}
-	if _, err := s.db.Exec(`UPDATE workers SET platform = ?, updated_at = ? WHERE id = ?`, platform, time.Now().UTC(), workerID); err != nil {
+	// 安装脚本固定写入四项能力；部署前同步记录，避免注册时因能力未授权被拒绝。
+	if _, err := s.db.Exec(`UPDATE workers SET platform = ?, capabilities = ?, updated_at = ? WHERE id = ?`,
+		platform, `["kudu","hdfs","hive","hbase"]`, time.Now().UTC(), workerID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update worker platform")
 		return
 	}

@@ -137,6 +137,7 @@ if ! id "$SERVICE_USER" >/dev/null 2>&1; then
   useradd --system --gid "$SERVICE_USER" --home-dir "$DATA_ROOT" --shell /usr/sbin/nologin "$SERVICE_USER"
 fi
 install -d -m 0755 "$INSTALL_ROOT" "$INSTALL_ROOT/lib" "$ENV_DIR"
+install -d -m 0750 -o root -g "$SERVICE_USER" "$ENV_DIR/keytabs"
 install -d -m 0750 -o root -g "$SERVICE_USER" "$DATA_ROOT"
 install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" "$INSTANCE_DIR"
 

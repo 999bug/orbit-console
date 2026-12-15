@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"orbit-console/internal/shared"
@@ -12,6 +13,8 @@ import (
 
 // 旧的 Kudu 测试调度 API 保持兼容，实际存储与执行已泛化为通用测试调度（test_schedules / test_schedule_runs）。
 const kuduTestMaxTables = 50
+
+var kuduAutoTableNamePart = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func kuduScheduleToGenericRequest(request shared.KuduTestScheduleRequest) (shared.TestScheduleRequest, error) {
 	var actions json.RawMessage
@@ -246,10 +249,47 @@ func normalizeKuduTestTables(values []string) ([]string, error) {
 	return tables, nil
 }
 
+func normalizeKuduAutoCreateRequest(request shared.KuduAutoCreateRequest) (shared.KuduAutoCreateRequest, error) {
+	request.Database = strings.TrimSpace(request.Database)
+	if request.Database == "" {
+		request.Database = "default"
+	}
+	if len(request.Database) > 100 || !kuduAutoTableNamePart.MatchString(request.Database) {
+		return request, fmt.Errorf("invalid database")
+	}
+	request.Prefix = strings.TrimSpace(request.Prefix)
+	if request.Prefix == "" {
+		request.Prefix = "orbit_auto_"
+	}
+	if len(request.Prefix) > 100 || !kuduAutoTableNamePart.MatchString(request.Prefix) {
+		return request, fmt.Errorf("invalid prefix")
+	}
+	if request.Count == 0 {
+		request.Count = 1
+	}
+	if request.Count < 1 || request.Count > 20 {
+		return request, fmt.Errorf("count must be between 1 and 20")
+	}
+	if request.Rows == 0 {
+		request.Rows = 5
+	}
+	if request.Rows < 1 || request.Rows > 100 {
+		return request, fmt.Errorf("rows must be between 1 and 100")
+	}
+	if request.NumReplicas == 0 {
+		request.NumReplicas = 1
+	}
+	if request.NumReplicas < 1 || request.NumReplicas > 7 || request.NumReplicas%2 == 0 {
+		return request, fmt.Errorf("num_replicas must be one of 1/3/5/7")
+	}
+	return request, nil
+}
+
 func normalizeKuduTestActions(raw *shared.KuduTestActionsRequest) (shared.KuduTestActions, error) {
 	var actions shared.KuduTestActions
 	deleteCount, addCount := 5, 5
 	columnType, columnMode := "STRING", "REPLACE"
+	createTableCount, createTableRows := 1, 5
 	if raw != nil {
 		if raw.DeleteRows != nil {
 			actions.DeleteRows = *raw.DeleteRows
@@ -272,8 +312,23 @@ func normalizeKuduTestActions(raw *shared.KuduTestActionsRequest) (shared.KuduTe
 		if raw.ColumnMode != nil && strings.TrimSpace(*raw.ColumnMode) != "" {
 			columnMode = strings.ToUpper(strings.TrimSpace(*raw.ColumnMode))
 		}
+		if raw.CreateTables != nil {
+			actions.CreateTables = *raw.CreateTables
+		}
+		if raw.CreateTableDatabase != nil {
+			actions.CreateTableDatabase = strings.TrimSpace(*raw.CreateTableDatabase)
+		}
+		if raw.CreateTablePrefix != nil {
+			actions.CreateTablePrefix = strings.TrimSpace(*raw.CreateTablePrefix)
+		}
+		if raw.CreateTableCount != nil {
+			createTableCount = *raw.CreateTableCount
+		}
+		if raw.CreateTableRows != nil {
+			createTableRows = *raw.CreateTableRows
+		}
 	}
-	if !actions.DeleteRows && !actions.AddRows && !actions.AddColumn {
+	if !actions.DeleteRows && !actions.AddRows && !actions.AddColumn && !actions.CreateTables {
 		return actions, fmt.Errorf("at least one test action is required")
 	}
 	if actions.DeleteRows && (deleteCount < 1 || deleteCount > 100) {
@@ -291,6 +346,27 @@ func normalizeKuduTestActions(raw *shared.KuduTestActionsRequest) (shared.KuduTe
 	case "REPLACE", "ONCE":
 	default:
 		return actions, fmt.Errorf("unsupported column_mode: %s", columnMode)
+	}
+	if actions.CreateTables {
+		if actions.CreateTableDatabase != "" && (len(actions.CreateTableDatabase) > 100 || !kuduAutoTableNamePart.MatchString(actions.CreateTableDatabase)) {
+			return actions, fmt.Errorf("invalid create_table_database")
+		}
+		if actions.CreateTablePrefix != "" && (len(actions.CreateTablePrefix) > 100 || !kuduAutoTableNamePart.MatchString(actions.CreateTablePrefix)) {
+			return actions, fmt.Errorf("invalid create_table_prefix")
+		}
+		if createTableCount < 1 || createTableCount > 20 {
+			return actions, fmt.Errorf("create_table_count must be between 1 and 20")
+		}
+		if createTableRows < 1 || createTableRows > 100 {
+			return actions, fmt.Errorf("create_table_rows must be between 1 and 100")
+		}
+		actions.CreateTableCount = createTableCount
+		actions.CreateTableRows = createTableRows
+	} else {
+		actions.CreateTableDatabase = ""
+		actions.CreateTablePrefix = ""
+		actions.CreateTableCount = 0
+		actions.CreateTableRows = 0
 	}
 	actions.DeleteCount = deleteCount
 	actions.AddCount = addCount

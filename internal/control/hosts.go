@@ -3,6 +3,7 @@ package control
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"path"
 	"strings"
@@ -135,30 +136,87 @@ func (s *Server) handleQuickAddHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		Name         string   `json:"name"`
-		Description  string   `json:"description"`
-		AllowedRoots []string `json:"allowed_roots"`
-		CredentialID int64    `json:"credential_id"`
-		Address      string   `json:"address"`
-		Port         int      `json:"port"`
+		Name                 string   `json:"name"`
+		Description          string   `json:"description"`
+		AllowedRoots         []string `json:"allowed_roots"`
+		CredentialID         int64    `json:"credential_id"`
+		Address              string   `json:"address"`
+		Port                 int      `json:"port"`
+		Username             string   `json:"username"`
+		Password             string   `json:"password"`
+		SudoPassword         string   `json:"sudo_password"`
+		PrivateKey           string   `json:"private_key"`
+		PrivateKeyPassphrase string   `json:"private_key_passphrase"`
+		InstallAgent         bool     `json:"install_agent"`
+		InstallRoot          string   `json:"install_root"`
+		DeployWorker         bool     `json:"deploy_worker"`
+		Platform             string   `json:"platform"`
+		ChangesConfirmed     bool     `json:"changes_confirmed"`
 	}
 	if err := readJSON(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
 	request.Address = strings.TrimSpace(request.Address)
-	if request.CredentialID <= 0 || request.Address == "" {
-		writeError(w, http.StatusBadRequest, "credential and SSH address are required")
+	if request.Address == "" {
+		writeError(w, http.StatusBadRequest, "SSH address is required")
 		return
+	}
+	if request.DeployWorker && !request.InstallAgent {
+		writeError(w, http.StatusBadRequest, "deploy_worker requires install_agent")
+		return
+	}
+	sshConnection := sshRequest{
+		CredentialID:         request.CredentialID,
+		Address:              request.Address,
+		Port:                 request.Port,
+		Username:             strings.TrimSpace(request.Username),
+		Password:             request.Password,
+		SudoPassword:         request.SudoPassword,
+		PrivateKey:           request.PrivateKey,
+		PrivateKeyPassphrase: request.PrivateKeyPassphrase,
+	}
+	if request.CredentialID > 0 {
+		if err := s.applySSHCredential(&sshConnection); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else {
+		if sshConnection.Username == "" || (sshConnection.Password == "" && strings.TrimSpace(sshConnection.PrivateKey) == "") {
+			writeError(w, http.StatusBadRequest, "credential or SSH username and password are required")
+			return
+		}
+		if sshConnection.Port <= 0 {
+			sshConnection.Port = 22
+		}
 	}
 	roots, err := normalizeRoots(request.AllowedRoots)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sshConnection := sshRequest{CredentialID: request.CredentialID, Address: request.Address, Port: request.Port}
-	if err := s.applySSHCredential(&sshConnection); err != nil {
+	if err := ensureLinuxRoots(roots); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	workerPlatform := ""
+	if request.DeployWorker {
+		if request.CredentialID <= 0 && request.Password == "" {
+			writeError(w, http.StatusBadRequest, "deploying a worker requires a saved credential or SSH password")
+			return
+		}
+		workerPlatform, err = normalizeWorkerPlatform(request.Platform)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if !workerJarAvailable(s.workerJarForPlatform(workerPlatform)) {
+			writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; run make build-worker and configure -worker-jar-dir")
+			return
+		}
+	}
+	if request.InstallAgent && !request.ChangesConfirmed {
+		writeError(w, http.StatusBadRequest, "target machine changes require explicit confirmation")
 		return
 	}
 	inspection, err := inspectSSH(r.Context(), sshConnection)
@@ -183,8 +241,93 @@ func (s *Server) handleQuickAddHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host.EnrollmentToken = token
-	s.audit(user, r, "host.quick_add", "host", fmt.Sprint(host.ID), map[string]any{"name": host.Name, "address": request.Address, "credential_id": request.CredentialID, "allowed_roots": roots})
-	writeJSON(w, http.StatusCreated, map[string]any{"host": host, "ssh_test": inspection})
+	s.audit(user, r, "host.quick_add", "host", fmt.Sprint(host.ID), map[string]any{
+		"name": host.Name, "address": request.Address, "credential_id": request.CredentialID, "allowed_roots": roots,
+	})
+	if !request.InstallAgent {
+		writeJSON(w, http.StatusCreated, map[string]any{"host": host, "ssh_test": inspection})
+		return
+	}
+
+	installRoot := strings.TrimSpace(request.InstallRoot)
+	if installRoot == "" {
+		installRoot = "/opt/orbit-console"
+	}
+	fingerprint := inspection["fingerprint"]
+	sshConnection.Fingerprint = fingerprint
+	client, _, err := dialSSH(sshConnection, fingerprint)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "agent installation failed: "+err.Error())
+		return
+	}
+	defer client.Close()
+	agentToken, err := s.rotateEnrollmentToken(host.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create enrollment token")
+		return
+	}
+	server := strings.TrimRight(s.cfg.PublicURL, "/")
+	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --install-root %s`,
+		shellQuote(server), shellQuote(agentToken), shellQuote(installRoot)) + allowedRootArgs(roots)
+	output, runErr := runRemoteAgentScript(r.Context(), client, server+"/install-agent.sh", args, sshConnection.SudoPassword, 5*time.Minute)
+	if runErr != nil {
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			message = runErr.Error()
+		}
+		writeError(w, http.StatusBadGateway, "agent installation failed: "+message)
+		return
+	}
+	credentialID := request.CredentialID
+	if credentialID <= 0 && request.Password != "" {
+		credential, credentialErr := s.createAutoSSHCredential(
+			fmt.Sprintf("auto-%s@%s", sshConnection.Username, request.Address),
+			sshConnection.Username, request.Password, sshConnection.SudoPassword, sshConnection.Port)
+		if credentialErr != nil {
+			if request.DeployWorker {
+				writeError(w, http.StatusInternalServerError, "failed to save SSH credential for worker deployment")
+				return
+			}
+			log.Printf("quick add host %d: failed to save SSH credential: %v", host.ID, credentialErr)
+		} else {
+			credentialID = credential.ID
+		}
+	}
+	provisionRequest := sshConnection
+	provisionRequest.CredentialID = credentialID
+	provisionRequest.Fingerprint = fingerprint
+	s.rememberProvision(host.ID, provisionRequest, installRoot)
+	s.audit(user, r, "host.provision", "host", fmt.Sprint(host.ID), map[string]string{
+		"name": host.Name, "address": request.Address, "changes_confirmed": "true",
+	})
+	host.EnrollmentToken = ""
+	response := map[string]any{"host": host, "ssh_test": inspection, "agent_installed": true}
+	if request.DeployWorker {
+		worker, err := s.ensureHostWorker(host.ID, host.Name, workerPlatform)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "agent installed but failed to prepare worker record")
+			return
+		}
+		workerToken, err := s.rotateWorkerEnrollmentToken(worker.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "agent installed but failed to create worker enrollment token")
+			return
+		}
+		s.setWorkerInstallState(worker.ID, "installing", "")
+		worker.InstallState = "installing"
+		worker.InstallError = ""
+		workerRequest := sshRequest{CredentialID: credentialID, Address: request.Address, Port: sshConnection.Port, Fingerprint: fingerprint}
+		if err := s.applySSHCredential(&workerRequest); err != nil {
+			writeError(w, http.StatusInternalServerError, "agent installed but failed to load SSH credential for worker")
+			return
+		}
+		s.audit(user, r, "worker.provision_from_host", "worker", fmt.Sprint(worker.ID), map[string]any{
+			"name": worker.Name, "host_id": host.ID, "address": request.Address, "platform": workerPlatform,
+		})
+		go s.installHostWorker(worker.ID, worker.Name, workerRequest, workerToken, "/opt/orbit-console", workerPlatform)
+		response["worker"] = worker
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 func (s *Server) handleGetHost(w http.ResponseWriter, r *http.Request) {

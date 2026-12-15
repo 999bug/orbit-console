@@ -9,6 +9,8 @@ import com.orbit.hadoop.kudu.KuduErrors;
 import com.orbit.hadoop.kudu.KuduSessionTemplate;
 import com.orbit.hadoop.kudu.KuduValueConverter;
 import com.orbit.hadoop.kudu.TestRowGenerator;
+import com.orbit.hadoop.model.AutoCreateTableRequest;
+import com.orbit.hadoop.model.AutoCreateTableResult;
 import com.orbit.hadoop.model.ColumnDef;
 import com.orbit.hadoop.model.MutationResult;
 import com.orbit.hadoop.model.TestActionSpec;
@@ -43,6 +45,7 @@ public class TestActionService {
     private final DdlService ddl;
     private final KuduSessionTemplate session;
     private final KuduProperties props;
+    private final AutoTableService autoTables;
 
     public TestActionService(KuduConnectionManager connection, DdlService ddl,
                              KuduSessionTemplate session, KuduProperties props) {
@@ -50,18 +53,32 @@ public class TestActionService {
         this.ddl = ddl;
         this.session = session;
         this.props = props;
+        this.autoTables = new AutoTableService(connection, ddl, session);
     }
 
     public TestRunResult run(TestRunRequest raw, JobProgress progress) {
         if (raw == null) {
             throw WorkerException.badRequest("test request must not be null");
         }
-        List<String> tables = TestActionRules.normalizeTables(raw.tables());
         TestActionSpec spec = TestActionRules.normalize(raw.actions());
         TestActionRules.validate(spec);
+        boolean hasTableActions = spec.enabledTableActions() > 0;
+        List<String> tables;
+        if (raw.tables() == null || raw.tables().isEmpty()) {
+            if (hasTableActions) {
+                throw WorkerException.badRequest("at least one table is required");
+            }
+            tables = List.of();
+        } else {
+            tables = TestActionRules.normalizeTables(raw.tables());
+        }
         progress.checkCanceled();
-        progress.totalEstimate((long) tables.size() * spec.enabledActions());
-        List<TestRunResult.TestTableResult> results = new ArrayList<>(tables.size());
+        long estimate = (long) tables.size() * spec.enabledTableActions();
+        if (Boolean.TRUE.equals(spec.createTables()) && spec.createTableCount() != null) {
+            estimate += spec.createTableCount();
+        }
+        progress.totalEstimate(estimate);
+        List<TestRunResult.TestTableResult> results = new ArrayList<>(tables.size() + (spec.createTables() == null ? 0 : 1));
         for (String table : tables) {
             progress.checkCanceled();
             progress.message("testing " + table);
@@ -73,9 +90,20 @@ public class TestActionService {
                 }
                 int failed = 1;
                 progress.addFailed(1);
-                progress.addProcessed(spec.enabledActions());
+                progress.addProcessed(spec.enabledTableActions());
                 results.add(new TestRunResult.TestTableResult(table, 0, 0, null, failed, safeMessage(e)));
                 log.warn("test action failed for table {}: {}", table, safeMessage(e));
+            }
+        }
+        if (Boolean.TRUE.equals(spec.createTables())) {
+            progress.checkCanceled();
+            AutoCreateTableRequest request = new AutoCreateTableRequest(
+                    spec.createTableDatabase(), spec.createTablePrefix(),
+                    spec.createTableCount(), spec.createTableRows(), null);
+            var created = autoTables.create(request, progress);
+            for (AutoCreateTableResult.CreatedTable item : created.tables()) {
+                results.add(new TestRunResult.TestTableResult(item.table(), 0, item.rows(), null,
+                        item.failed(), item.message()));
             }
         }
         progress.message("test actions complete for " + results.size() + " table(s)");

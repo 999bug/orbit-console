@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -87,6 +88,37 @@ class TestActionServiceTest {
         assertEquals(true, column.getValue().nullable());
         verify(deleting).close();
         verify(existing).close();
+    }
+
+    @Test
+    void autoCreateTablesActionWorksWithoutSelectedTables() {
+        KuduConnectionManager connection = mock(KuduConnectionManager.class);
+        DdlService ddl = mock(DdlService.class);
+        KuduSessionTemplate session = mock(KuduSessionTemplate.class);
+        KuduTable table = mock(KuduTable.class);
+        when(connection.table(anyString())).thenReturn(table);
+        when(table.getSchema()).thenReturn(autoSchema());
+        when(session.apply(anyString(), eq("INSERT"), anyList(), eq(true), any()))
+                .thenAnswer(invocation -> {
+                    List<?> rows = invocation.getArgument(2);
+                    return new MutationResult("INSERT", rows.size(), rows.size(), 0, List.of());
+                });
+        TestActionService service = new TestActionService(connection, ddl, session, new KuduProperties());
+        JobProgress progress = new JobProgress("job-1", "dispatch-1");
+
+        TestRunResult result = service.run(new TestRunRequest(List.of(), new TestActionSpec(
+                false, null, false, null, false, null, null,
+                true, null, "auto_", 2, 3)), progress);
+
+        assertEquals(2, result.tables().size());
+        for (TestRunResult.TestTableResult tableResult : result.tables()) {
+            assertNotEquals(null, tableResult.table());
+            assertEquals(3, tableResult.added());
+            assertEquals(0, tableResult.failed());
+        }
+        verify(ddl, times(2)).create(any());
+        verify(session, times(2)).apply(anyString(), eq("INSERT"), anyList(), eq(true), any());
+        assertEquals(2, progress.snapshot().processed());
     }
 
     @Test
@@ -150,6 +182,15 @@ class TestActionServiceTest {
         }
         return new Schema(List.of(id,
                 new ColumnSchema.ColumnSchemaBuilder("bk_test_old", Type.STRING).key(false).nullable(true).build()));
+    }
+
+    private static Schema autoSchema() {
+        return new Schema(List.of(
+                new ColumnSchema.ColumnSchemaBuilder("id", Type.INT32).key(true).nullable(false).build(),
+                new ColumnSchema.ColumnSchemaBuilder("name", Type.STRING).key(false).nullable(true).build(),
+                new ColumnSchema.ColumnSchemaBuilder("value", Type.INT64).key(false).nullable(true).build(),
+                new ColumnSchema.ColumnSchemaBuilder("payload", Type.STRING).key(false).nullable(true).build(),
+                new ColumnSchema.ColumnSchemaBuilder("created_at", Type.UNIXTIME_MICROS).key(false).nullable(true).build()));
     }
 
     private static RowResult row(int id) {

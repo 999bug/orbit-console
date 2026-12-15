@@ -37,6 +37,27 @@ class TestActionRulesTest {
     }
 
     @Test
+    void normalizesAndValidatesAutoCreateTableAction() {
+        TestActionSpec spec = TestActionRules.normalize(new TestActionSpec(
+                false, null, false, null, false, null, null,
+                true, null, null, null, null));
+        assertEquals(1, spec.enabledActions());
+        assertEquals(0, spec.enabledTableActions());
+        assertEquals(1, spec.createTableCount());
+        assertEquals(5, spec.createTableRows());
+        TestActionRules.validate(spec);
+        assertThrows(WorkerException.class, () -> TestActionRules.validate(new TestActionSpec(
+                false, null, false, null, false, null, null,
+                true, null, null, 21, null)));
+        assertThrows(WorkerException.class, () -> TestActionRules.validate(new TestActionSpec(
+                false, null, false, null, false, null, null,
+                true, null, null, 1, 101)));
+        assertThrows(WorkerException.class, () -> TestActionRules.validate(new TestActionSpec(
+                false, null, false, null, false, null, null,
+                true, "bad db", null, 1, 5)));
+    }
+
+    @Test
     void deduplicatesTablesAndRejectsSystemTables() {
         assertEquals(List.of("db.t1", "db.t2"), TestActionRules.normalizeTables(
                 List.of("db.t1", " db.t1 ", "db.t2")));

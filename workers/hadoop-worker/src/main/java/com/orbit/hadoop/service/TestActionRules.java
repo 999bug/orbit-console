@@ -41,6 +41,26 @@ public final class TestActionRules {
                 throw WorkerException.badRequest("column mode must be REPLACE or ONCE");
             }
         }
+        if (Boolean.TRUE.equals(spec.createTables())) {
+            if (spec.createTableCount() == null || spec.createTableCount() < 1
+                    || spec.createTableCount() > TestActionSpec.MAX_CREATE_TABLE_COUNT) {
+                throw WorkerException.badRequest("create_table_count must be between 1 and "
+                        + TestActionSpec.MAX_CREATE_TABLE_COUNT);
+            }
+            if (spec.createTableRows() == null || spec.createTableRows() < 1
+                    || spec.createTableRows() > TestActionSpec.MAX_CREATE_TABLE_ROWS) {
+                throw WorkerException.badRequest("create_table_rows must be between 1 and "
+                        + TestActionSpec.MAX_CREATE_TABLE_ROWS);
+            }
+            if (spec.createTableDatabase() != null && !spec.createTableDatabase().isEmpty()
+                    && !spec.createTableDatabase().matches("[A-Za-z0-9_-]{1,100}")) {
+                throw WorkerException.badRequest("invalid create_table_database");
+            }
+            if (spec.createTablePrefix() != null && !spec.createTablePrefix().isEmpty()
+                    && !spec.createTablePrefix().matches("[A-Za-z0-9_-]{1,100}")) {
+                throw WorkerException.badRequest("invalid create_table_prefix");
+            }
+        }
     }
 
     public static List<String> normalizeTables(List<String> tables) {

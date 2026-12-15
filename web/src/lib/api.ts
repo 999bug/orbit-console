@@ -31,6 +31,7 @@ import type {
   User,
   Worker,
   WorkerInput,
+  WorkerLogs,
   WorkerProvisionResult,
 } from '@/types';
 
@@ -266,6 +267,9 @@ export const api = {
   },
   worker(id: number, signal?: AbortSignal) {
     return request<Worker>(`/api/workers/${id}`, { signal });
+  },
+  workerLogs(id: number, lines = 200, signal?: AbortSignal) {
+    return request<WorkerLogs>(`/api/workers/${id}/logs${queryString({ lines })}`, { signal });
   },
   createWorker(input: WorkerInput) {
     return request<Worker>('/api/workers', { method: 'POST', body: JSON.stringify(input) });

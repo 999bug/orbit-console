@@ -190,6 +190,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/workers", s.handleWorkers)
 	mux.HandleFunc("POST /api/workers", s.handleCreateWorker)
 	mux.HandleFunc("GET /api/workers/{id}", s.handleGetWorker)
+	mux.HandleFunc("GET /api/workers/{id}/logs", s.handleWorkerLogs)
 	mux.HandleFunc("DELETE /api/workers/{id}", s.handleDeleteWorker)
 	mux.HandleFunc("GET /api/workers/{id}/jobs", s.handleWorkerJobs)
 	mux.HandleFunc("POST /api/workers/{id}/jobs", s.handleWorkerJobs)
