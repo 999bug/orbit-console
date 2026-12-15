@@ -83,9 +83,9 @@ func (s *Server) handleProvisionWorker(w http.ResponseWriter, r *http.Request) {
 	if worker.Platform != "" && worker.Platform != platform && request.Platform == "" {
 		platform = worker.Platform
 	}
-	jarPath := s.workerJarForPlatform(platform)
-	if !workerJarAvailable(jarPath) {
-		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; run make build-worker and configure -worker-jar-dir")
+	jarPath, err := s.ensureWorkerJar(r.Context(), platform)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable: "+err.Error())
 		return
 	}
 	if err := s.applySSHCredential(&request); err != nil {
@@ -171,9 +171,8 @@ func (s *Server) handleProvisionHostWorker(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	jarPath := s.workerJarForPlatform(platform)
-	if !workerJarAvailable(jarPath) {
-		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; run make build-worker and configure -worker-jar-dir")
+	if !s.workerJarSourceAvailable(platform) {
+		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; configure -worker-jar-dir or -worker-jar-base-url")
 		return
 	}
 	roots, err := normalizeRoots(host.AllowedRoots)
@@ -231,28 +230,35 @@ func (s *Server) handleProvisionHostWorker(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) installHostWorker(workerID int64, workerName string, request sshRequest, token, installRoot, platform string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	redact := func(message string) string {
 		return redactWorkerProvisionOutput(message, token, request.Password, request.PrivateKey,
 			request.PrivateKeyPassphrase, request.SudoPassword, base64.StdEncoding.EncodeToString([]byte(request.SudoPassword)))
 	}
 
-	client, _, err := dialSSH(request, request.Fingerprint)
-	if err == nil {
-		defer client.Close()
-		server := strings.TrimRight(s.cfg.PublicURL, "/")
-		jarPath := s.workerJarForPlatform(platform)
-		args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s --platform %s%s`,
-			shellQuote(server), shellQuote(token), shellQuote(workerName), workerID, shellQuote(installRoot), shellQuote(platform), workerVersionArg(jarPath))
-		output, runErr := runRemoteAgentScript(ctx, client, server+"/install-worker.sh", args, request.SudoPassword, 5*time.Minute)
-		if runErr != nil {
-			err = fmt.Errorf("%s", strings.TrimSpace(redact(string(output))))
-			if err.Error() == "" {
-				err = runErr
+	var err error
+	jarPath, ensureErr := s.ensureWorkerJar(ctx, platform)
+	if ensureErr != nil {
+		err = fmt.Errorf("Worker JAR is unavailable: %s", ensureErr.Error())
+	} else {
+		client, _, dialErr := dialSSH(request, request.Fingerprint)
+		if dialErr != nil {
+			err = dialErr
+		} else {
+			defer client.Close()
+			server := strings.TrimRight(s.cfg.PublicURL, "/")
+			args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s --platform %s%s`,
+				shellQuote(server), shellQuote(token), shellQuote(workerName), workerID, shellQuote(installRoot), shellQuote(platform), workerVersionArg(jarPath))
+			output, runErr := runRemoteAgentScript(ctx, client, server+"/install-worker.sh", args, request.SudoPassword, 5*time.Minute)
+			if runErr != nil {
+				err = fmt.Errorf("%s", strings.TrimSpace(redact(string(output))))
+				if err.Error() == "" {
+					err = runErr
+				}
+			} else if _, enrollErr := s.waitForWorkerEnrollment(ctx, workerID, 60*time.Second); enrollErr != nil {
+				err = fmt.Errorf("worker service started but did not register: %v", enrollErr)
 			}
-		} else if _, enrollErr := s.waitForWorkerEnrollment(ctx, workerID, 60*time.Second); enrollErr != nil {
-			err = fmt.Errorf("worker service started but did not register: %v", enrollErr)
 		}
 	}
 	if err != nil {
@@ -283,12 +289,16 @@ func workerVersionArg(path string) string {
 	if err != nil {
 		return ""
 	}
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
-	sum := sha256.Sum256(data)
-	return " --worker-version " + shellQuote(fmt.Sprintf("%s-%s", info.ModTime().Format("20060102.1504"), hex.EncodeToString(sum[:4])))
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return ""
+	}
+	return " --worker-version " + shellQuote(fmt.Sprintf("%s-%s", info.ModTime().Format("20060102.1504"), hex.EncodeToString(hash.Sum(nil)[:4])))
 }
 
 func (s *Server) ensureHostWorker(hostID int64, hostName, platform string) (shared.Worker, error) {
@@ -372,10 +382,19 @@ func (s *Server) handleWorkerDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid or expired enrollment token")
 		return
 	}
-	jarPath := s.workerJarForPlatform(platform)
+	effectivePlatform, err := normalizeWorkerPlatform(platform)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable: "+err.Error())
+		return
+	}
+	jarPath, err := s.ensureWorkerJar(r.Context(), effectivePlatform)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable: "+err.Error())
+		return
+	}
 	file, err := os.Open(jarPath)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; run make build-worker and configure -worker-jar-dir")
+		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable: "+err.Error())
 		return
 	}
 	defer file.Close()

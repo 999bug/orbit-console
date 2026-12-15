@@ -26,15 +26,16 @@ import (
 )
 
 type Config struct {
-	Listen        string
-	DataDir       string
-	PublicURL     string
-	AdminUsername string
-	AdminPassword string
-	AgentBinDir   string
-	WorkerJarPath string
-	WorkerJarDir  string
-	Version       string
+	Listen           string
+	DataDir          string
+	PublicURL        string
+	AdminUsername    string
+	AdminPassword    string
+	AgentBinDir      string
+	WorkerJarPath    string
+	WorkerJarDir     string
+	WorkerJarBaseURL string
+	Version          string
 }
 
 type authUser struct {
@@ -50,6 +51,7 @@ type Server struct {
 	jwtSecret   string
 	httpServer  *http.Server
 	commandLock sync.Mutex
+	workerJarMu sync.Mutex
 	commandWait map[string]chan shared.CommandResult
 	done        chan struct{}
 	closeOnce   sync.Once

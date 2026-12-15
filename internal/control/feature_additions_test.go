@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"orbit-console/internal/shared"
@@ -123,6 +125,68 @@ func TestWorkerLogsRequiresHostDeploymentAndAdmin(t *testing.T) {
 func TestInstallWorkerScriptCreatesKeytabDirectory(t *testing.T) {
 	if !strings.Contains(string(installWorkerScript), `"$ENV_DIR/keytabs"`) {
 		t.Fatal("worker installer must create the standard keytab directory")
+	}
+}
+
+func TestWorkerDownloadFetchesJarOnDemandAndCaches(t *testing.T) {
+	var requests int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/hadoop-worker_0.3.1_cdh6.jar" {
+			http.NotFound(w, r)
+			return
+		}
+		atomic.AddInt32(&requests, 1)
+		_, _ = w.Write([]byte("cdh6-on-demand-jar"))
+	}))
+	defer upstream.Close()
+	server, base, admin := newOptimizationServer(t)
+	server.cfg.Version = "v0.3.1"
+	server.cfg.WorkerJarBaseURL = upstream.URL
+
+	var worker shared.Worker
+	requestJSON(t, admin, http.MethodPost, base+"/api/workers", map[string]any{
+		"name": "on-demand-cdh6", "platform": "cdh6", "capabilities": []string{"kudu"},
+	}, &worker, nil)
+	for attempt := 0; attempt < 2; attempt++ {
+		response, body := doJSON(t, &http.Client{}, http.MethodGet, base+"/api/worker/download?token="+url.QueryEscape(worker.EnrollmentToken), nil, nil)
+		if response.StatusCode != http.StatusOK || string(body) != "cdh6-on-demand-jar" {
+			t.Fatalf("download attempt %d = %d %q", attempt, response.StatusCode, body)
+		}
+	}
+	if got := atomic.LoadInt32(&requests); got != 1 {
+		t.Fatalf("upstream downloads = %d, want 1 (second request should use cache)", got)
+	}
+	cached := filepath.Join(server.cfg.DataDir, "worker-jars", "hadoop-worker_0.3.1_cdh6.jar")
+	data, err := os.ReadFile(cached)
+	if err != nil || string(data) != "cdh6-on-demand-jar" {
+		t.Fatalf("cached jar = %q, err=%v", data, err)
+	}
+}
+
+func TestWorkerJarOnDemandDownloadFailureAndTemplateURL(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "upstream unavailable", http.StatusBadGateway)
+	}))
+	defer upstream.Close()
+	server, base, admin := newOptimizationServer(t)
+	server.cfg.Version = "v0.3.1"
+	server.cfg.WorkerJarBaseURL = upstream.URL
+	var worker shared.Worker
+	requestJSON(t, admin, http.MethodPost, base+"/api/workers", map[string]any{
+		"name": "on-demand-fail", "platform": "cdh6", "capabilities": []string{"kudu"},
+	}, &worker, nil)
+	response, body := doJSON(t, &http.Client{}, http.MethodGet, base+"/api/worker/download?token="+url.QueryEscape(worker.EnrollmentToken), nil, nil)
+	if response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "Worker JAR is unavailable") {
+		t.Fatalf("failed download = %d: %s", response.StatusCode, body)
+	}
+
+	templateServer := &Server{cfg: Config{Version: "v0.3.1", WorkerJarBaseURL: "https://mirror.example/workers/{platform}/{version_no_v}/{filename}"}}
+	downloadURL, err := templateServer.workerJarDownloadURL("cdh6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if downloadURL != "https://mirror.example/workers/cdh6/0.3.1/hadoop-worker_0.3.1_cdh6.jar" {
+		t.Fatalf("template download URL = %q", downloadURL)
 	}
 }
 

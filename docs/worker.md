@@ -33,11 +33,11 @@ bin/hadoop-worker.jar             # apache 构建副本（兼容）
 
 运行全部平台单元测试：`make test-worker`；单独测试/打包某个平台：`mvn -f workers/hadoop-worker/pom.xml test -P <profile>` 与 `mvn -f workers/hadoop-worker/pom.xml package -P <profile>`。
 
-> 注意：四份 fat JAR 体积较大（实测约 apache/cdp7 215 MB、cdh6 196 MB、fi6.5.1 421 MB），发布包与 Docker 镜像体积会相应增加；部署前请确认 Worker 主机磁盘空间与下载带宽。
+> 注意：四份 fat JAR 体积较大（实测约 apache/cdp7 215 MB、cdh6 196 MB、fi6.5.1 421 MB），发布包体积会相应增加；Docker 镜像不再内置这些 JAR，首次部署某平台时按需下载并缓存到 `<data-dir>/worker-jars`，部署前请确认 Worker 主机磁盘空间与控制服务的数据目录空间。
 
-控制服务默认从 `<agent-bin-dir>/hadoop-worker-<platform>.jar` 下载对应平台 JAR（Worker 记录上的 `platform` 由部署时选择，或由 Worker 注册时上报）。如果 JAR 位于其他位置，使用 `-worker-jar-dir` / `ORBITCONSOLE_WORKER_JAR_DIR` 指定目录，`-worker-jar` / `ORBITCONSOLE_WORKER_JAR` 仍可作为旧路径兼容回退。
+控制服务优先从 `<agent-bin-dir>/hadoop-worker-<platform>.jar` 读取对应平台 JAR（Worker 记录上的 `platform` 由部署时选择，或由 Worker 注册时上报）；如果 JAR 位于其他位置，使用 `-worker-jar-dir` / `ORBITCONSOLE_WORKER_JAR_DIR` 指定目录，`-worker-jar` / `ORBITCONSOLE_WORKER_JAR` 仍可作为旧路径兼容回退。本地不存在时，控制服务会按当前版本从 GitHub Release 按需下载 `hadoop-worker_<版本>_<platform>.jar` 并缓存到 `<data-dir>/worker-jars`（Docker 镜像即采用此方式，不再内置四平台 JAR）；内网镜像可用 `-worker-jar-base-url` / `ORBITCONSOLE_WORKER_JAR_BASE_URL` 指向目录或 URL 模板。
 
-对应平台 JAR 不存在且回退 JAR 不可用时，Worker 部署接口返回 `503`，不会通过 SSH 下发不完整安装任务。
+本地、缓存与下载源均不可用，或下载失败时，Worker 部署接口返回 `503`，不会通过 SSH 下发不完整安装任务。
 
 ## 部署 Worker
 

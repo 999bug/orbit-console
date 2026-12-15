@@ -2,7 +2,7 @@
   <img src="docs/assets/readme/hero.svg" alt="Orbit Console · 面向 Linux / Windows 主机的受控文件变更控制台" width="100%" />
   <br /><br />
 
-  <a href="https://github.com/999bug/orbit-console/releases/tag/v0.3.0"><img alt="release v0.3.0" src="https://img.shields.io/badge/release-v0.3.0-6366f1?style=flat-square"></a>
+  <a href="https://github.com/999bug/orbit-console/releases/tag/v0.3.1"><img alt="release v0.3.1" src="https://img.shields.io/badge/release-v0.3.1-6366f1?style=flat-square"></a>
   <a href="https://go.dev/"><img alt="Go 1.24+" src="https://img.shields.io/badge/Go-1.24%2B-00ADD8?style=flat-square&logo=go&logoColor=white"></a>
   <a href="https://react.dev/"><img alt="React 18" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black"></a>
   <a href="https://www.sqlite.org/"><img alt="Data-SQLite" src="https://img.shields.io/badge/Data-SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white"></a>
@@ -107,15 +107,15 @@ docker run -d --name orbit-console --restart unless-stopped \
   -v /opt/orbit-console/data:/data \
   -e ORBITCONSOLE_PUBLIC_URL=http://<控制机IP>:8080 \
   -e ORBITCONSOLE_ADMIN_PASSWORD='change-me' \
-  ghcr.io/999bug/orbit-console:v0.3.0
+  ghcr.io/999bug/orbit-console:v0.3.1
 ```
 
 <details>
 <summary>Docker 部署细节、升级与回滚</summary>
 
 - 镜像以 UID/GID `10001`（`orbit`）运行，宿主机目录必须对该用户可写；`/data` 保存 SQLite 数据库与加密材料，删除容器或更新镜像不会丢失数据。
-- 镜像支持 linux/amd64 与 linux/arm64，包含控制服务、各平台 Agent 与四平台 Hadoop Worker JAR；由于内置四份平台 JAR，镜像体积较大（apache/cdh6/cdp7/fi6.5.1 合计约 1 GB），首次拉取需要预留磁盘与时间。
-- 生产环境请把 `latest` 换成固定版本标签（例如 `v0.3.0`）；SELinux 主机给挂载加 `:Z`；Windows/macOS 的 Docker Desktop 请把宿主机路径换成实际目录。
+- 镜像支持 linux/amd64 与 linux/arm64，包含控制服务与各平台 Agent；四平台 Hadoop Worker JAR 不再内置，首次部署某平台 Worker 时会按需从对应 GitHub Release 下载并缓存到数据目录 `/data/worker-jars`。内网环境可通过 `ORBITCONSOLE_WORKER_JAR_BASE_URL` 指向镜像站点，或把 JAR 挂载到数据目录并配置 `ORBITCONSOLE_WORKER_JAR_DIR`。
+- 生产环境请把 `latest` 换成固定版本标签（例如 `v0.3.1`）；SELinux 主机给挂载加 `:Z`；Windows/macOS 的 Docker Desktop 请把宿主机路径换成实际目录。
 - `ORBITCONSOLE_PUBLIC_URL` 必须是目标主机能访问到的控制服务地址；未设置 `ORBITCONSOLE_ADMIN_PASSWORD` 时，首次启动的随机密码见 `docker logs orbit-console`。
 - 升级时保留数据目录，按 [Docker 更新镜像](docs/deployment.md#更新镜像) 替换版本标签；标准单容器部署也可以使用 [一键更新脚本](docs/deployment.md#一键更新脚本)。数据库表结构迁移在启动时自动执行。
 - 备份直接针对宿主机目录，例如 `rsync -a /opt/orbit-console/data/ /backup/orbit-console/`；恢复时先停止容器，回填目录后再启动。
@@ -318,7 +318,7 @@ Windows Agent 以 SYSTEM 运行，不修改目录 ACL，只依靠允许根目录
 
 </details>
 
-需要大数据数据源能力时，执行 `make build-worker` 构建四平台 Worker JAR（或 `mvn -f workers/hadoop-worker/pom.xml package -P <profile>` 单独构建），在「集群管理」添加 Kudu / HDFS / Hive / HBase 集群，在「Worker 管理」按平台部署对应 JAR；目标机需要 Java 17 或 21（Java 24+ 不可用）。控制服务默认读取 `<agent-bin-dir>/hadoop-worker-<platform>.jar`，旧 `hadoop-worker.jar` 作为兼容回退。详见 [Hadoop Worker](docs/worker.md)、[数据源与 CRUD](docs/data-sources.md)、[平台兼容](docs/hive-platforms.md)。
+需要大数据数据源能力时，执行 `make build-worker` 构建四平台 Worker JAR（或 `mvn -f workers/hadoop-worker/pom.xml package -P <profile>` 单独构建），在「集群管理」添加 Kudu / HDFS / Hive / HBase 集群，在「Worker 管理」按平台部署对应 JAR；目标机需要 Java 17 或 21（Java 24+ 不可用）。控制服务优先读取 `<agent-bin-dir>/hadoop-worker-<platform>.jar`（旧 `hadoop-worker.jar` 作为兼容回退）；本地不存在时会按版本从 GitHub Release 按需下载对应平台 JAR 并缓存到 `<data-dir>/worker-jars`，离线环境可用 `-worker-jar-base-url` / `ORBITCONSOLE_WORKER_JAR_BASE_URL` 指定镜像地址。详见 [Hadoop Worker](docs/worker.md)、[数据源与 CRUD](docs/data-sources.md)、[平台兼容](docs/hive-platforms.md)。
 
 ## 🔐 安全边界
 
@@ -340,7 +340,7 @@ Windows Agent 以 SYSTEM 运行，不修改目录 ACL，只依靠允许根目录
 - ACL 依赖目标文件系统支持 POSIX ACL；删除允许根目录不会自动撤销已授予的 ACL。
 - 删除 SSH 凭据不会停止已注册 Agent；删除控制平面 Worker 记录不会自动停止远程 systemd 服务。
 - Windows Agent 以 SYSTEM 运行，拥有本机完整文件权限，边界主要依赖允许根目录与路径解析。
-- 四份平台 Worker JAR 体积较大（约 196–421 MB），镜像与发布包体积相应增加。
+- 四份平台 Worker JAR 体积较大（约 196–421 MB），发布包体积相应增加；Docker 镜像改为按需下载单平台 JAR，不再内置四份大文件。
 - HDFS / Hive / HBase 的真实集群（Apache / CDH6 / CDP7 / FusionInsight 6.5.1）验收需要现场环境，当前仓库提供验收脚本与清单；未在真实集群跑通的平台请在验收记录中标注未验证。
 - 仓库尚未配置常规 CI；发布工作流（手动触发）会运行 Go 与四平台 Worker 测试。
 
@@ -424,10 +424,10 @@ orbit-console/
 
 ## 📦 版本与发布
 
-当前版本 **v0.3.0** — [Release Notes](https://github.com/999bug/orbit-console/releases/tag/v0.3.0)。项目仍处于 **0.x** 阶段，API 路径与数据结构可能调整。
+当前版本 **v0.3.1** — [Release Notes](https://github.com/999bug/orbit-console/releases/tag/v0.3.1)。项目仍处于 **0.x** 阶段，API 路径与数据结构可能调整。
 
 - 发布通过 GitHub Actions 手动触发：测试 → 构建 → 打包 / 镜像 → 发布，产物包括 Windows amd64、Linux amd64 / arm64 发布包、四平台 `hadoop-worker_<版本>_<platform>.jar`、`SHA256SUMS` 与多架构容器镜像。
-- 容器镜像：`ghcr.io/999bug/orbit-console:v0.3.0`，支持 linux/amd64 与 linux/arm64；非预发布版本会同步更新 `latest`。
+- 容器镜像：`ghcr.io/999bug/orbit-console:v0.3.1`，支持 linux/amd64 与 linux/arm64；非预发布版本会同步更新 `latest`。
 - Windows 二进制未签名，首次运行会出现 SmartScreen 提示；首次推送镜像后，需在仓库 Packages 页面把包可见性设为 Public，匿名 `docker pull` 才能成功。
 - 发布包不包含真实配置或凭据，只包含 `configs/orbit-console.env.example`；下载后可用 `sha256sum -c SHA256SUMS` 校验。
 - 发布细节、产物校验与回滚见 [发布流程](docs/release.md)。

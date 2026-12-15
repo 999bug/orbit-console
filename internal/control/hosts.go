@@ -210,8 +210,8 @@ func (s *Server) handleQuickAddHost(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if !workerJarAvailable(s.workerJarForPlatform(workerPlatform)) {
-			writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; run make build-worker and configure -worker-jar-dir")
+		if !s.workerJarSourceAvailable(workerPlatform) {
+			writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; configure -worker-jar-dir or -worker-jar-base-url")
 			return
 		}
 	}

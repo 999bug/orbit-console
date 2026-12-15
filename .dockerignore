@@ -6,4 +6,5 @@ bin/orbit-console-control
 bin/orbit-console-agent
 bin/orbit-console-control-windows-amd64.exe
 bin/orbit-console-control-windows-amd64.exe~
+bin/hadoop-worker*.jar
 bin/.build-stamp*

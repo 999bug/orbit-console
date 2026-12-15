@@ -157,7 +157,7 @@ journalctl -u orbit-console-agent -n 100 --no-pager
 ## Worker 自动部署失败
 
 1. 在控制服务主机运行 `make build-worker`。
-2. 确认默认 `bin/hadoop-worker.jar` 或自定义 `worker-jar` 路径存在且非空。
+2. 确认默认 `bin/hadoop-worker.jar` / `bin/hadoop-worker-<platform>.jar` 或自定义 `worker-jar-dir` 路径存在且非空；若使用按需下载，检查控制服务日志中的下载地址、网络可达性与 `<data-dir>/worker-jars` 缓存权限，内网环境可配置 `ORBITCONSOLE_WORKER_JAR_BASE_URL`。
 3. 确认目标主机具备 Java 17 或 21、`curl` 和 systemd；Java 24+ 不可用。
 4. 确认目标主机可以访问 `public-url`。
 5. 确认 SSH 账号具备 root 或 sudo 权限。

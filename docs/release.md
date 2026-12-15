@@ -35,7 +35,7 @@
 | `hadoop-worker_<版本>_<platform>.jar` | 四平台 Worker JAR（`apache` / `cdh6` / `cdp7` / `fi6.5.1`），供单独升级或部署 |
 | `hadoop-worker_<版本>.jar` | apache 构建副本，兼容旧部署 |
 | `SHA256SUMS` | 上述文件的 SHA-256 校验和 |
-| `ghcr.io/999bug/orbit-console:<版本>` | 多架构容器镜像（linux/amd64、linux/arm64），内置四平台 Worker JAR（体积较大） |
+| `ghcr.io/999bug/orbit-console:<版本>` | 多架构容器镜像（linux/amd64、linux/arm64），轻量控制面，Worker JAR 按需从 Release 下载并缓存到 `/data/worker-jars` |
 | `ghcr.io/999bug/orbit-console:latest` | 非预发布版本自动更新 |
 
 ## 发布后验证

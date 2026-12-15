@@ -76,7 +76,7 @@ docker run -d --name orbit-console --restart unless-stopped \
 - SELinux 主机（如 RHEL/CentOS）挂载时追加 `:Z`：`-v /opt/orbit-console/data:/data:Z`。
 - 备份直接针对宿主机目录，例如 `rsync -a /opt/orbit-console/data/ /backup/orbit-console/`；恢复时先停止容器，回填目录后再启动。
 - 也可以改用 Docker 命名卷 `-v orbit-console-data:/data`：无需手动建目录和授权，Linux 下数据位于 `/var/lib/docker/volumes/orbit-console-data/_data`，但路径较深，手动备份不如绑定目录直观。
-- 镜像支持 linux/amd64 与 linux/arm64，包含控制服务、各平台 Agent 与 Kudu Worker JAR。
+- 镜像支持 linux/amd64 与 linux/arm64，包含控制服务与各平台 Agent；Worker JAR 按需下载并缓存在数据目录 `worker-jars/`。
 - `ORBITCONSOLE_PUBLIC_URL` 必须是目标主机能访问到的控制服务地址；只在本机管理时可以使用 `http://127.0.0.1:8080`。
 - 生产环境固定版本标签（例如 `ghcr.io/999bug/orbit-console:v0.1.2`），不要长期使用 `latest`。
 - 未设置 `ORBITCONSOLE_ADMIN_PASSWORD` 时，随机管理员密码见 `docker logs orbit-console`。
@@ -131,7 +131,7 @@ docker rm -f orbit-console-previous
 
 ### 更新镜像
 
-数据目录在容器外，更新时只替换容器，不要删除 `/opt/orbit-console/data`。以下命令中的 `v0.1.2` 替换为要升级到的版本标签。`docker pull` 只下载本机缺失的镜像层；控制端、Agent 或 Worker JAR 内容未变化时，对应层可以直接复用。
+数据目录在容器外，更新时只替换容器，不要删除 `/opt/orbit-console/data`。以下命令中的 `v0.1.2` 替换为要升级到的版本标签。`docker pull` 只下载本机缺失的镜像层；镜像只包含控制服务与 Agent，Worker JAR 按需下载并复用在数据目录 `worker-jars/` 缓存中。
 
 1. 记录当前版本并拉取新镜像：
 
@@ -251,7 +251,7 @@ mvn -f workers/hadoop-worker/pom.xml package -P cdh6
 cp workers/hadoop-worker/target/hadoop-worker.jar bin/hadoop-worker-cdh6.jar
 ```
 
-控制服务默认从 `<agent-bin-dir>/hadoop-worker-<platform>.jar` 读取对应平台 JAR，旧路径 `<agent-bin-dir>/hadoop-worker.jar` 作为兼容回退；也可通过 `-worker-jar` / `ORBITCONSOLE_WORKER_JAR` 指定兼容 JAR，或通过 `-worker-jar-dir` / `ORBITCONSOLE_WORKER_JAR_DIR` 指定平台 JAR 目录。对应平台 JAR 不存在且回退 JAR 也不存在或为空时，Worker 部署接口会返回 `503`。部署 Worker 时需选择与目标集群一致平台，安装脚本会写入 `ORBIT_WORKER_PLATFORM` 与 `ORBIT_WORKER_CAPABILITIES=kudu,hdfs,hive,hbase`。
+控制服务优先从 `<agent-bin-dir>/hadoop-worker-<platform>.jar` 读取对应平台 JAR，旧路径 `<agent-bin-dir>/hadoop-worker.jar` 作为兼容回退；也可通过 `-worker-jar` / `ORBITCONSOLE_WORKER_JAR` 指定兼容 JAR，或通过 `-worker-jar-dir` / `ORBITCONSOLE_WORKER_JAR_DIR` 指定平台 JAR 目录。本地不存在时，控制服务会按当前版本从 GitHub Release 按需下载 `hadoop-worker_<版本>_<platform>.jar` 并缓存到 `<data-dir>/worker-jars`；离线或内网环境可用 `-worker-jar-base-url` / `ORBITCONSOLE_WORKER_JAR_BASE_URL` 指定目录地址（或包含 `{platform}` / `{version}` / `{version_no_v}` / `{filename}` 占位符的 URL 模板）。本地、缓存与下载源均不可用时，Worker 部署接口返回 `503`。Docker 镜像不再内置四平台 Worker JAR，首次部署某平台时自动按需下载。部署 Worker 时需选择与目标集群一致平台，安装脚本会写入 `ORBIT_WORKER_PLATFORM` 与 `ORBIT_WORKER_CAPABILITIES=kudu,hdfs,hive,hbase`。
 
 ## 启动
 
@@ -337,6 +337,7 @@ curl -fsS http://127.0.0.1:8080/api/health
 | `-agent-bin-dir` | `ORBITCONSOLE_AGENT_BIN_DIR` | `./bin` | Linux Agent 二进制目录 |
 | `-worker-jar` | `ORBITCONSOLE_WORKER_JAR` | `<agent-bin-dir>/hadoop-worker.jar` | 兼容 Worker JAR 路径 |
 | `-worker-jar-dir` | `ORBITCONSOLE_WORKER_JAR_DIR` | `<worker-jar 所在目录>` | 多平台 Worker JAR 目录（`hadoop-worker-<platform>.jar`） |
+| `-worker-jar-base-url` | `ORBITCONSOLE_WORKER_JAR_BASE_URL` | 当前版本的 GitHub Release 地址 | 按需下载 Worker JAR 的目录地址或 URL 模板 |
 | `-admin-username` | `ORBITCONSOLE_ADMIN_USERNAME` | `admin` | 初始管理员用户名 |
 | `-admin-password` | `ORBITCONSOLE_ADMIN_PASSWORD` | 空 | 初始管理员密码；为空时首次启动生成随机密码 |
 | `-version` | 无 | `dev` | 构建版本标识 |

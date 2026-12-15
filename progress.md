@@ -46,3 +46,8 @@
 - Worker 安装脚本自动创建 `/etc/orbit-console/keytabs` 目录。
 - Kudu 新增自动建表并填充测试数据：工作台“自动建表”手动批量入口（`kudu.tables.autocreate`）与测试调度动作 `create_tables`；所有参数可选，默认关闭且不预填任何设置，留空使用自动参数。
 - 验证：`go test ./...`、`go vet ./...`、Java Worker 四平台测试、前端 `npm run build` 与单元测试、本地 9099 端口 Playwright UI 冒烟（1440/768 截图）通过。
+
+## 2026-12-15（Worker JAR 按需下载）
+- Docker 镜像不再包含四平台 Worker JAR（体积从约 1.3 GB 降到轻量控制面）；`.dockerignore` 排除 Worker JAR 避免进入构建上下文。
+- 控制服务新增 `-worker-jar-base-url` / `ORBITCONSOLE_WORKER_JAR_BASE_URL`；本地/`-worker-jar-dir` 未提供对应平台 JAR 时，按当前版本从 GitHub Release 下载 `hadoop-worker_<版本>_<platform>.jar` 并缓存到 `<data-dir>/worker-jars`，支持 `{platform}`/`{version}`/`{version_no_v}`/`{filename}` 模板，下载失败返回明确错误；新增下载缓存与失败路径测试。
+- 发布版本准备：v0.3.1。
