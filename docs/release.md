@@ -29,12 +29,13 @@
 
 | 产物 | 内容 |
 | --- | --- |
-| `orbit-console_<版本>_windows_amd64.zip` | Windows 控制端、各平台 Agent、Kudu Worker JAR、启动脚本与文档 |
-| `orbit-console_<版本>_linux_amd64.tar.gz` | Linux amd64 控制端、各平台 Agent、Kudu Worker JAR、启动脚本与文档 |
+| `orbit-console_<版本>_windows_amd64.zip` | Windows 控制端、各平台 Agent、四平台 Hadoop Worker JAR、启动脚本与文档 |
+| `orbit-console_<版本>_linux_amd64.tar.gz` | Linux amd64 控制端、各平台 Agent、四平台 Hadoop Worker JAR、启动脚本与文档 |
 | `orbit-console_<版本>_linux_arm64.tar.gz` | Linux arm64 控制端，其余同上 |
-| `hadoop-worker_<版本>.jar` | 可选的 Kudu Worker JAR，供单独升级或部署 |
+| `hadoop-worker_<版本>_<platform>.jar` | 四平台 Worker JAR（`apache` / `cdh6` / `cdp7` / `fi6.5.1`），供单独升级或部署 |
+| `hadoop-worker_<版本>.jar` | apache 构建副本，兼容旧部署 |
 | `SHA256SUMS` | 上述文件的 SHA-256 校验和 |
-| `ghcr.io/999bug/orbit-console:<版本>` | 多架构容器镜像（linux/amd64、linux/arm64） |
+| `ghcr.io/999bug/orbit-console:<版本>` | 多架构容器镜像（linux/amd64、linux/arm64），内置四平台 Worker JAR（体积较大） |
 | `ghcr.io/999bug/orbit-console:latest` | 非预发布版本自动更新 |
 
 ## 发布后验证
@@ -74,4 +75,4 @@
 - Windows 二进制未签名，首次运行会出现 SmartScreen 提示。
 - 首次推送镜像后，在仓库的 **Packages** 页面把 `orbit-console` 包可见性设为 **Public**，否则匿名 `docker pull ghcr.io/999bug/orbit-console` 会失败。
 - 发布包不包含真实配置或凭据，只包含 `configs/orbit-console.env.example`。
-- 发布工作流会运行 Go 测试和 Worker 单元测试；测试失败时不会创建 Release。
+- 发布工作流会运行 Go 测试和四平台 Worker（apache / cdh6 / cdp7 / fi6.5.1）单元测试；测试失败时不会创建 Release。

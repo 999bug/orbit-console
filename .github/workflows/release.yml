@@ -30,7 +30,19 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: go test ./...
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Run Go tests
+        run: go test ./...
+      - name: Run Hadoop Worker tests (all platforms)
+        run: |
+          set -euo pipefail
+          for profile in apache cdh6 cdp7 fi6.5.1; do
+            mvn -B -f workers/hadoop-worker/pom.xml test -P "$profile"
+          done
 
   build:
     name: Build binaries
@@ -75,17 +87,21 @@ jobs:
           ORBIT_BUILD_VERSION: ${{ inputs.version }}
         run: bash scripts/build-all.sh
 
-      - name: Build Kudu Worker
+      - name: Build Hadoop Worker (all platforms)
         run: |
-          mvn -B -f workers/hadoop-worker/pom.xml package
-          cp workers/hadoop-worker/target/hadoop-worker.jar bin/hadoop-worker.jar
+          set -euo pipefail
+          for profile in apache cdh6 cdp7 fi6.5.1; do
+            mvn -B -f workers/hadoop-worker/pom.xml package -DskipTests -P "$profile"
+            cp workers/hadoop-worker/target/hadoop-worker.jar "bin/hadoop-worker-$profile.jar"
+          done
+          cp bin/hadoop-worker-apache.jar bin/hadoop-worker.jar
 
       - uses: actions/upload-artifact@v4
         with:
           name: binaries
           path: |
             bin/orbit-console-*
-            bin/hadoop-worker.jar
+            bin/hadoop-worker*.jar
           if-no-files-found: error
 
   package:
