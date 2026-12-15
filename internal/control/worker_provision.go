@@ -137,18 +137,26 @@ func (s *Server) handleProvisionWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setWorkerInstallProgress(workerID, 15, fmt.Sprintf("准备 Worker JAR（%s）", platform))
-	if _, err := s.ensureWorkerJar(r.Context(), platform, s.workerJarDownloadProgress(workerID, platform)); err != nil {
+	jarPath, err := s.ensureWorkerJar(r.Context(), platform, s.workerJarDownloadProgress(workerID, platform))
+	if err != nil {
 		message := "Worker JAR is unavailable: " + err.Error()
 		s.failWorkerInstall(workerID, message)
 		writeError(w, http.StatusServiceUnavailable, message)
 		return
 	}
+	expectedSHA, err := fileSHA256Hex(jarPath)
+	if err != nil {
+		message := "failed to read Worker JAR checksum: " + err.Error()
+		s.failWorkerInstall(workerID, message)
+		writeError(w, http.StatusInternalServerError, message)
+		return
+	}
 	s.setWorkerInstallProgress(workerID, 35, "Worker JAR 已就绪；通过 SSH 执行安装脚本")
 	server := strings.TrimRight(s.cfg.PublicURL, "/")
-	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s --platform %s%s`,
-		shellQuote(server), shellQuote(token), shellQuote(worker.Name), workerID, shellQuote(installRoot), shellQuote(platform), s.workerVersionArg())
-	s.setWorkerInstallProgress(workerID, 40, "目标主机正在下载 JAR 并执行安装脚本")
-	stopHeartbeat := s.startWorkerInstallHeartbeat(r.Context(), workerID, 45, "目标主机正在下载 JAR 并执行安装脚本")
+	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s --platform %s --jar-sha256 %s%s`,
+		shellQuote(server), shellQuote(token), shellQuote(worker.Name), workerID, shellQuote(installRoot), shellQuote(platform), shellQuote(expectedSHA), s.workerVersionArg())
+	s.setWorkerInstallProgress(workerID, 40, "目标主机正在准备 JAR 并执行安装脚本")
+	stopHeartbeat := s.startWorkerInstallHeartbeat(r.Context(), workerID, 45, "目标主机正在准备 JAR 并执行安装脚本")
 	output, runErr := runRemoteAgentScript(r.Context(), client, server+"/install-worker.sh", args, request.SudoPassword, workerInstallScriptTimeout)
 	stopHeartbeat()
 	safeOutput := redactWorkerProvisionOutput(string(output), token, request.Password, request.PrivateKey,
@@ -278,8 +286,14 @@ func (s *Server) installHostWorker(workerID int64, workerName string, request ss
 	}
 
 	s.setWorkerInstallProgress(workerID, 15, fmt.Sprintf("准备 Worker JAR（%s）", platform))
-	if _, ensureErr := s.ensureWorkerJar(ctx, platform, s.workerJarDownloadProgress(workerID, platform)); ensureErr != nil {
+	jarPath, ensureErr := s.ensureWorkerJar(ctx, platform, s.workerJarDownloadProgress(workerID, platform))
+	if ensureErr != nil {
 		fail(fmt.Errorf("Worker JAR is unavailable: %s", ensureErr.Error()))
+		return
+	}
+	expectedSHA, shaErr := fileSHA256Hex(jarPath)
+	if shaErr != nil {
+		fail(fmt.Errorf("failed to read Worker JAR checksum: %w", shaErr))
 		return
 	}
 	s.setWorkerInstallProgress(workerID, 35, "Worker JAR 已就绪；通过 SSH 连接目标主机")
@@ -290,10 +304,10 @@ func (s *Server) installHostWorker(workerID int64, workerName string, request ss
 	}
 	defer client.Close()
 	server := strings.TrimRight(s.cfg.PublicURL, "/")
-	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s --platform %s%s`,
-		shellQuote(server), shellQuote(token), shellQuote(workerName), workerID, shellQuote(installRoot), shellQuote(platform), s.workerVersionArg())
-	s.setWorkerInstallProgress(workerID, 40, "目标主机正在下载 JAR 并执行安装脚本")
-	stopHeartbeat := s.startWorkerInstallHeartbeat(ctx, workerID, 45, "目标主机正在下载 JAR 并执行安装脚本")
+	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s --platform %s --jar-sha256 %s%s`,
+		shellQuote(server), shellQuote(token), shellQuote(workerName), workerID, shellQuote(installRoot), shellQuote(platform), shellQuote(expectedSHA), s.workerVersionArg())
+	s.setWorkerInstallProgress(workerID, 40, "目标主机正在准备 JAR 并执行安装脚本")
+	stopHeartbeat := s.startWorkerInstallHeartbeat(ctx, workerID, 45, "目标主机正在准备 JAR 并执行安装脚本")
 	output, runErr := runRemoteAgentScript(ctx, client, server+"/install-worker.sh", args, request.SudoPassword, workerInstallScriptTimeout)
 	stopHeartbeat()
 	if runErr != nil {

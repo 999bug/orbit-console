@@ -16,6 +16,7 @@ import { PageState } from '@/components/PageState';
 import { DataSourceSectionNav } from '@/components/workbench/DataSourceSectionNav';
 import { DataSourceTargetBar } from '@/components/workbench/DataSourceTargetBar';
 import { useDataSourceTargets } from '@/components/workbench/useDataSourceTargets';
+import { hdfsPath } from '@/lib/hdfs';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import type { HdfsList, HdfsRead, HdfsStat } from '@/types';
 
@@ -69,13 +70,19 @@ export function HdfsPage() {
 
   const loadList = useCallback(async (targetPath = path) => {
     if (!targets.canOperate || targets.clusterId === undefined) return;
+    const requestPath = hdfsPath(targetPath);
     setLoading(true);
     setError(undefined);
     try {
-      const result = await targets.run<HdfsList>(targets.clusterId, '浏览 HDFS 目录', 'hdfs.fs.list', { path: targetPath });
-      setList(result);
-      setPath(result.path);
-      setPathInput(result.path);
+      const result = await targets.run<HdfsList>(targets.clusterId, '浏览 HDFS 目录', 'hdfs.fs.list', { path: requestPath });
+      const normalized: HdfsList = {
+        ...result,
+        path: hdfsPath(result.path || requestPath),
+        entries: (result.entries ?? []).map((entry) => ({ ...entry, path: hdfsPath(entry.path) })),
+      };
+      setList(normalized);
+      setPath(normalized.path);
+      setPathInput(normalized.path);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'HDFS 目录加载失败');
       setList(undefined);
@@ -104,9 +111,10 @@ export function HdfsPage() {
   const atProtectedRoot = path === '/' || allowedPaths.some((root) => root.replace(/\/+$/, '') === path);
 
   const openPath = (next: string) => {
-    setPath(next);
-    setPathInput(next);
-    void loadList(next);
+    const normalized = hdfsPath(next);
+    setPath(normalized);
+    setPathInput(normalized);
+    void loadList(normalized);
   };
 
   const runSimple = async (label: string, operation: string, payload: unknown, success: string) => {
@@ -124,8 +132,9 @@ export function HdfsPage() {
   const openEditor = async (entry: HdfsStat) => {
     if (!targets.canOperate || targets.clusterId === undefined) return;
     try {
-      const result = await targets.run<HdfsRead>(targets.clusterId, '读取 HDFS 文件', 'hdfs.fs.read', { path: entry.path });
-      setEditor({ path: entry.path, content: base64ToText(result.content_base64) });
+      const targetPath = hdfsPath(entry.path);
+      const result = await targets.run<HdfsRead>(targets.clusterId, '读取 HDFS 文件', 'hdfs.fs.read', { path: targetPath });
+      setEditor({ path: targetPath, content: base64ToText(result.content_base64) });
     } catch (reason) {
       message.error(reason instanceof Error ? reason.message : '文件读取失败');
     }

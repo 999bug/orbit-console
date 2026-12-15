@@ -69,6 +69,8 @@ Orbit Console 通过平台匹配的 Java Worker 访问大数据数据源。管�
 | `hdfs.fs.delete` | `path`, `recursive`, `confirm` | 拒绝删除 `/` 与配置的允许根自身 |
 | `hdfs.test.run` | `targets`, `actions` | 定时造数：创建/追加/重命名/删除文件 |
 
+HDFS 路径字段接受 `/hbase` 这类绝对路径，也兼容 FileStatus 返回的完整 URI（如 `hdfs://namenode:8020/hbase`）；控制面与 Worker 会统一规范化为路径部分，目录列表返回的 `entries[].path` 与 `path` 均为 `/...` 形式。
+
 ### Hive（`hive.*`）
 
 | 操作 | 关键请求字段 | 说明 |

@@ -814,10 +814,25 @@ func normalizeHostList(raw string) (string, error) {
 }
 
 // normalizeHdfsPath 规范 HDFS 绝对路径并拒绝路径穿越；allowRoot 决定是否接受 "/"。
+// 兼容 FileStatus 返回的带 scheme/authority 的 URI 形式（如 hdfs://host:8020/path），统一转为路径部分。
 func normalizeHdfsPath(raw string, allowRoot bool) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" || len(value) > 1024 || containsControlChars(value) {
 		return "", fmt.Errorf("invalid HDFS path")
+	}
+	if separator := strings.Index(value, "://"); separator > 0 {
+		scheme := strings.ToLower(value[:separator])
+		switch scheme {
+		case "hdfs", "webhdfs", "swebhdfs", "viewfs":
+		default:
+			return "", fmt.Errorf("HDFS path must be absolute: %s", value)
+		}
+		rest := value[separator+3:]
+		slash := strings.Index(rest, "/")
+		if slash <= 0 || strings.TrimSpace(rest[:slash]) == "" {
+			return "", fmt.Errorf("invalid HDFS path: %s", value)
+		}
+		value = rest[slash:]
 	}
 	if !strings.HasPrefix(value, "/") {
 		return "", fmt.Errorf("HDFS path must be absolute: %s", value)

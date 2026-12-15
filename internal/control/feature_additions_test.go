@@ -3,6 +3,8 @@ package control
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -223,6 +225,48 @@ func TestWorkerInstallProgressPersistedAndJarDownloadCallback(t *testing.T) {
 	}
 	if done.InstallState != "installed" || done.InstallProgress != 100 || done.InstallError != "" || !strings.Contains(done.InstallMessage, "部署完成") {
 		t.Fatalf("unexpected finished progress: %+v", done)
+	}
+}
+
+func TestNormalizeHdfsPathAcceptsUriForms(t *testing.T) {
+	for raw, want := range map[string]string{
+		"hdfs://10.1.135.135:8020/hbase": "/hbase",
+		"hdfs://nn:8020/":                "/",
+		"webhdfs://host:50070/hbase/a/":  "/hbase/a",
+		"/hbase/":                        "/hbase",
+	} {
+		got, err := normalizeHdfsPath(raw, true)
+		if err != nil || got != want {
+			t.Fatalf("normalizeHdfsPath(%q) = %q, %v; want %q", raw, got, err, want)
+		}
+	}
+	for _, bad := range []string{"http://host/hbase", "hdfs://host", "hdfs:///hbase", "/hbase/../etc"} {
+		if _, err := normalizeHdfsPath(bad, true); err == nil {
+			t.Fatalf("expected normalizeHdfsPath(%q) to be rejected", bad)
+		}
+	}
+	cluster := shared.Cluster{ID: 4, Name: "hdfs", Type: "hdfs", Enabled: true, Config: map[string]any{
+		"platform": "cdh6", "default_fs": "hdfs://10.1.135.135:8020", "allowed_paths": []any{"/hbase"},
+	}}
+	if err := validateHdfsJob(cluster, "hdfs.fs.list", json.RawMessage(`{"path":"hdfs://10.1.135.135:8020/hbase"}`)); err != nil {
+		t.Fatalf("full HDFS URI should pass validation and scope check: %v", err)
+	}
+}
+
+func TestWorkerJarChecksumHelper(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.jar")
+	content := []byte("orbit-worker-checksum-test")
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(content)
+	want := hex.EncodeToString(sum[:])
+	got, err := fileSHA256Hex(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("checksum = %s, want %s", got, want)
 	}
 }
 

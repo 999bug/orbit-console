@@ -34,6 +34,12 @@ func TestInstallWorkerScriptCreatesIsolatedSystemdService(t *testing.T) {
 		"ORBIT_WORKER_STATE_FILE",
 		"ORBIT_WORKER_VERSION",
 		"--worker-version",
+		"--jar-sha256",
+		"--prebuilt-jar",
+		"file_sha256",
+		"jar_matches_expected",
+		"Pre-staged Worker JAR verified",
+		"downloaded Worker JAR checksum mismatch",
 		"chmod 0600 \"$ENV_FILE\"",
 		"User=$SERVICE_USER",
 		"NoNewPrivileges=true",
@@ -225,6 +231,9 @@ func TestProvisionWorkerDeploysRegistersAndAuditsWithoutSecrets(t *testing.T) {
 	}
 	if regexp.MustCompile(`--worker-version '\d{8}\.\d{4}-[0-9a-f]{8}'`).MatchString(command) {
 		t.Fatalf("worker command still uses timestamp version: %s", command)
+	}
+	if !regexp.MustCompile(`--jar-sha256 '[0-9a-f]{64}'`).MatchString(command) {
+		t.Fatalf("worker command missing JAR checksum: %s", command)
 	}
 	for _, forbidden := range []string{"saved-password", "saved-sudo"} {
 		if strings.Contains(command, forbidden) {
@@ -439,6 +448,9 @@ func TestProvisionHostWorkerUsesSavedSSHInfoAndLinksWorker(t *testing.T) {
 		if !strings.Contains(command, expected) {
 			t.Fatalf("host worker command missing %q: %s", expected, command)
 		}
+	}
+	if !regexp.MustCompile(`--jar-sha256 '[0-9a-f]{64}'`).MatchString(command) {
+		t.Fatalf("host worker command missing JAR checksum: %s", command)
 	}
 	for _, forbidden := range []string{"saved-password", "saved-sudo"} {
 		if strings.Contains(command, forbidden) {

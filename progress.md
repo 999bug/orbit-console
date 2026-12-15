@@ -59,3 +59,9 @@
 - Worker 部署增加持久化进度：新增 `install_progress` / `install_message` 字段，记录 JAR 准备/下载进度、SSH 安装脚本执行（含已耗时）、等待注册和完成/失败阶段；Worker 列表、主机部署弹窗与手动部署弹窗实时显示进度条与当前阶段。
 - 修复慢速网络下 Worker 假失败：安装脚本 SSH 超时从 5 分钟提升到 20 分钟；SSH 超时/断开时如果 Worker 已用本次令牌完成注册则按成功处理；等待注册只认本次轮换令牌后的新注册，避免旧 Worker 心跳误判。
 - 发布版本准备：v0.3.2。
+
+## 2026-12-15（预置 JAR 与 HDFS 路径兼容）
+- Worker 部署支持目标机预置 JAR：控制面计算所选 JAR 的 SHA-256 并通过 `--jar-sha256` 传给安装脚本；目标机优先校验 `--prebuilt-jar` 或 `<install-root>/lib/hadoop-worker.jar`，校验匹配后跳过 `/api/worker/download` 下载，不匹配则告警回退下载；下载到 `/tmp` 的临时文件也会校验 SHA-256，不匹配中止安装并清理。
+- HDFS 路径修复：Worker `HdfsService` 输出目录条目与测试文件列表时改用 URI 路径部分（`/hbase`），不再返回 `hdfs://authority/hbase`；控制面 `normalizeHdfsPath` 与 Worker `HdfsPathGuard` 同时兼容完整 `hdfs://` URI 并规范化；前端 HDFS 文件页统一规范化后端返回的目录条目路径，修复点击目录名/“进入”报 `HDFS path must be absolute: hdfs://...`。
+- 真实环境探测（Worker 主机直连已配置的 CDH6 集群）：HDFS 可列出 `/` 与 `/hbase`；Hive `default.test`、`t1500_db`、`yanty_*` 等正常表可 DESCRIBE/SELECT，`biz_demo` 表因 HiveServer 端缺存储处理器类（`KuduStorageHandler` / `ClassNotFoundException`）失败；HBase 连接与 Kerberos 认证成功但 `devuser` 无权限，服务端 ACL 过滤导致命名空间/表列表为空且直接读取被拒。需管理员授予 HBase 权限或提供控制台登录后进行 API/UI 端到端复测。
+- 发布版本准备：v0.3.3。

@@ -11,6 +11,8 @@ DATA_ROOT="/var/lib/orbit-console-worker"
 SERVICE_USER="orbit-worker"
 PLATFORM="apache"
 CAPABILITIES="kudu,hdfs,hive,hbase"
+JAR_SHA256=""
+PREBUILT_JAR=""
 CHANGES_CONFIRMED=false
 
 while [[ $# -gt 0 ]]; do
@@ -26,6 +28,8 @@ while [[ $# -gt 0 ]]; do
     --service-user) SERVICE_USER="${2:-}"; shift 2 ;;
     --platform) PLATFORM="${2:-}"; shift 2 ;;
     --capabilities) CAPABILITIES="${2:-}"; shift 2 ;;
+    --jar-sha256) JAR_SHA256="${2:-}"; shift 2 ;;
+    --prebuilt-jar) PREBUILT_JAR="${2:-}"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -39,7 +43,7 @@ if [[ "$CHANGES_CONFIRMED" != true ]]; then
   exit 2
 fi
 if [[ -z "$SERVER" || -z "$TOKEN" || -z "$WORKER_NAME" || ! "$WORKER_ID" =~ ^[0-9]+$ ]]; then
-  echo "usage: install-worker.sh --confirm-changes --server URL --token TOKEN --name NAME --worker-id ID [--worker-version VERSION] [--install-root PATH]" >&2
+  echo "usage: install-worker.sh --confirm-changes --server URL --token TOKEN --name NAME --worker-id ID [--worker-version VERSION] [--install-root PATH] [--jar-sha256 SHA256] [--prebuilt-jar PATH]" >&2
   exit 2
 fi
 if [[ "$SERVER" != http://* && "$SERVER" != https://* || "$SERVER" == *$'\n'* || "$WORKER_NAME" == *$'\n'* ]]; then
@@ -49,6 +53,27 @@ fi
 if [[ "$INSTALL_ROOT" != /* || "$DATA_ROOT" != /* || "$INSTALL_ROOT" == *$'\n'* || "$DATA_ROOT" == *$'\n'* ]]; then
   echo "install and data roots must be absolute Linux paths without newlines" >&2
   exit 2
+fi
+if [[ -n "$JAR_SHA256" ]]; then
+  JAR_SHA256="$(printf '%s' "$JAR_SHA256" | tr '[:upper:]' '[:lower:]')"
+  if [[ ! "$JAR_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "--jar-sha256 must be a 64-character hex SHA-256 digest" >&2
+    exit 2
+  fi
+  if ! command -v sha256sum >/dev/null 2>&1 && ! command -v openssl >/dev/null 2>&1; then
+    echo "sha256sum or openssl is required to verify Worker JAR checksum" >&2
+    exit 2
+  fi
+fi
+if [[ -n "$PREBUILT_JAR" ]]; then
+  if [[ "$PREBUILT_JAR" != /* || "$PREBUILT_JAR" == *$'\n'* ]]; then
+    echo "--prebuilt-jar must be an absolute Linux path without newlines" >&2
+    exit 2
+  fi
+  if [[ -z "$JAR_SHA256" ]]; then
+    echo "--prebuilt-jar requires --jar-sha256 for verification" >&2
+    exit 2
+  fi
 fi
 case "$PLATFORM" in
   apache|cdh6|cdp7|fi6.5.1) ;;
@@ -141,15 +166,80 @@ install -d -m 0750 -o root -g "$SERVICE_USER" "$ENV_DIR/keytabs"
 install -d -m 0750 -o root -g "$SERVICE_USER" "$DATA_ROOT"
 install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" "$INSTANCE_DIR"
 
-TMP_JAR="$(mktemp)"
-trap 'rm -f "$TMP_JAR"' EXIT
-curl --fail --location --silent --show-error "$DOWNLOAD_URL" -o "$TMP_JAR"
-if [[ ! -s "$TMP_JAR" ]]; then
-  echo "downloaded Worker JAR is empty" >&2
-  exit 1
+TMP_JAR=""
+trap 'if [[ -n "$TMP_JAR" ]]; then rm -f -- "$TMP_JAR"; fi' EXIT
+
+file_sha256() {
+  local path="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -- "$path" | awk '{print $1}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 -r "$path" | awk '{print $1}'
+  else
+    return 1
+  fi
+}
+
+jar_matches_expected() {
+  local candidate="$1"
+  local actual
+  if [[ -z "$JAR_SHA256" || ! -f "$candidate" || ! -r "$candidate" || ! -s "$candidate" ]]; then
+    return 1
+  fi
+  if ! actual="$(file_sha256 "$candidate")"; then
+    return 1
+  fi
+  actual="$(printf '%s' "$actual" | tr '[:upper:]' '[:lower:]')"
+  [[ "$actual" == "$JAR_SHA256" ]]
+}
+
+JAR_READY=false
+if [[ -n "$JAR_SHA256" ]]; then
+  jar_candidates=()
+  if [[ -n "$PREBUILT_JAR" && "$PREBUILT_JAR" != "$JAR_PATH" ]]; then
+    jar_candidates+=("$PREBUILT_JAR")
+  fi
+  jar_candidates+=("$JAR_PATH")
+  for candidate in "${jar_candidates[@]}"; do
+    if jar_matches_expected "$candidate"; then
+      if [[ "$candidate" != "$JAR_PATH" ]]; then
+        install -m 0644 "$candidate" "$JAR_PATH"
+      else
+        chmod 0644 "$JAR_PATH"
+      fi
+      echo "Pre-staged Worker JAR verified (sha256=$JAR_SHA256); skipping download: $candidate"
+      JAR_READY=true
+      break
+    fi
+    if [[ -e "$candidate" ]]; then
+      echo "Pre-staged Worker JAR does not match expected checksum; will download: $candidate" >&2
+    fi
+  done
 fi
-install -m 0644 "$TMP_JAR" "$JAR_PATH"
-rm -f "$TMP_JAR"
+
+if [[ "$JAR_READY" != true ]]; then
+  TMP_JAR="$(mktemp)"
+  curl --fail --location --silent --show-error "$DOWNLOAD_URL" -o "$TMP_JAR"
+  if [[ ! -s "$TMP_JAR" ]]; then
+    echo "downloaded Worker JAR is empty" >&2
+    exit 1
+  fi
+  if [[ -n "$JAR_SHA256" ]]; then
+    actual_sha="$(file_sha256 "$TMP_JAR")" || {
+      echo "failed to compute SHA-256 for downloaded Worker JAR" >&2
+      exit 1
+    }
+    actual_sha="$(printf '%s' "$actual_sha" | tr '[:upper:]' '[:lower:]')"
+    if [[ "$actual_sha" != "$JAR_SHA256" ]]; then
+      echo "downloaded Worker JAR checksum mismatch: expected $JAR_SHA256, got $actual_sha" >&2
+      exit 1
+    fi
+    echo "Downloaded Worker JAR checksum verified (sha256=$JAR_SHA256)."
+  fi
+  install -m 0644 "$TMP_JAR" "$JAR_PATH"
+  rm -f -- "$TMP_JAR"
+  TMP_JAR=""
+fi
 
 escape_unit() {
   local value="$1"

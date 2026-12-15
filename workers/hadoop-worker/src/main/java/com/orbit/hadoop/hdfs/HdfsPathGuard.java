@@ -23,6 +23,20 @@ public final class HdfsPathGuard {
         if (value.isEmpty() || value.length() > 1024) {
             throw WorkerException.badRequest("invalid HDFS path");
         }
+        int schemeSeparator = value.indexOf("://");
+        if (schemeSeparator > 0) {
+            String scheme = value.substring(0, schemeSeparator);
+            if (!(scheme.equalsIgnoreCase("hdfs") || scheme.equalsIgnoreCase("webhdfs")
+                    || scheme.equalsIgnoreCase("swebhdfs") || scheme.equalsIgnoreCase("viewfs"))) {
+                throw WorkerException.badRequest("HDFS path must be absolute: " + value);
+            }
+            String rest = value.substring(schemeSeparator + 3);
+            int slash = rest.indexOf('/');
+            if (slash <= 0 || rest.substring(0, slash).trim().isEmpty()) {
+                throw WorkerException.badRequest("invalid HDFS path: " + value);
+            }
+            value = rest.substring(slash);
+        }
         if (!value.startsWith("/")) {
             throw WorkerException.badRequest("HDFS path must be absolute: " + value);
         }

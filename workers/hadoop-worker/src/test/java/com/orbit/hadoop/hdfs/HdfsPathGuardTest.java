@@ -4,6 +4,7 @@ import com.orbit.hadoop.model.ClusterConnectionConfig;
 import com.orbit.hadoop.model.JobCluster;
 import com.orbit.hadoop.model.WorkerException;
 import com.orbit.hadoop.platform.PlatformProfile;
+import org.apache.hadoop.fs.Path;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -23,11 +24,14 @@ class HdfsPathGuardTest {
         assertEquals("/backup-test", HdfsPathGuard.normalize("/backup-test/", false));
         assertEquals("/backup-test/a.txt", HdfsPathGuard.normalize("/backup-test//a.txt", false));
         assertEquals("/", HdfsPathGuard.normalize("/", true));
+        assertEquals("/hbase", HdfsPathGuard.normalize("hdfs://10.1.135.135:8020/hbase", false));
+        assertEquals("/", HdfsPathGuard.normalize("hdfs://10.1.135.135:8020/", true));
+        assertEquals("/hbase", HdfsService.canonicalPath(new Path("hdfs://10.1.135.135:8020/hbase")));
     }
 
     @Test
     void rejectsRelativeTraversalAndRootWhenNotAllowed() {
-        for (String bad : new String[]{"", "relative", "/a/../b", "/./a", "/a\u0001", "/"}) {
+        for (String bad : new String[]{"", "relative", "/a/../b", "/./a", "/a\u0001", "/", "http://host/a", "hdfs://host"}) {
             assertThrows(WorkerException.class, () -> HdfsPathGuard.normalize(bad, false), bad);
         }
         assertThrows(WorkerException.class, () -> HdfsPathGuard.normalize("/", false));

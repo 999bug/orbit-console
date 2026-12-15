@@ -2,6 +2,8 @@ package control
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"log"
@@ -47,6 +49,19 @@ func (s *Server) workerJarAssetName(platform string) string {
 
 func (s *Server) cachedWorkerJarPath(platform string) string {
 	return filepath.Join(s.workerJarCacheDir(), s.workerJarAssetName(platform))
+}
+
+func fileSHA256Hex(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func (s *Server) workerJarDownloadURL(platform string) (string, error) {

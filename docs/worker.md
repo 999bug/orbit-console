@@ -60,13 +60,34 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 2. 也可以先通过 SSH 安装 Agent，再到“Worker 管理”点击“部署 Worker”：选择 Linux 主机和平台即可。手动机器添加时保存的 SSH 密码会自动记为可复用凭据，供后续升级、日志和重新部署使用。
 3. 控制服务复用已保存的 SSH 凭据和指纹，自动创建或复用与该主机关联的 Worker 记录并同步全部能力，轮换注册令牌后执行安装脚本。
 
-点击“测试连接并部署”/“测试连接并重新部署”会一次完成 SSH 验证与部署提交，无需额外确认点击。手动添加 Worker 的部署请求会同步等待安装完成，并在弹窗内实时显示部署进度；主机部署和 Worker 列表每 1 秒刷新一次进度。进度包含百分比和当前阶段，例如：准备 Worker JAR、按需下载 JAR（显示已下载/总大小）、连接目标主机、目标主机下载 JAR 并执行安装脚本（显示已耗时）、等待 Worker 注册、部署完成。Worker 记录通过 `install_state`、`install_progress`、`install_message`、`install_error` 对外提供这些状态。
+点击“测试连接并部署”/“测试连接并重新部署”会一次完成 SSH 验证与部署提交，无需额外确认点击。手动添加 Worker 的部署请求会同步等待安装完成，并在弹窗内实时显示部署进度；主机部署和 Worker 列表每 1 秒刷新一次进度。进度包含百分比和当前阶段，例如：准备 Worker JAR、按需下载 JAR（显示已下载/总大小）、连接目标主机、目标主机准备 JAR 并执行安装脚本（显示已耗时）、等待 Worker 注册、部署完成。Worker 记录通过 `install_state`、`install_progress`、`install_message`、`install_error` 对外提供这些状态。
 
 安装脚本的 SSH 执行超时为 20 分钟，用于适配大 JAR（约 200 MB）跨慢速网络传输；等待注册最多 60 秒。控制面只会把轮换令牌后的新注册视为本次部署成功，避免已有 Worker 的旧心跳造成误判；如果 SSH 会话异常断开但 Worker 已使用本次令牌完成注册，也会按安装成功处理。失败时保留脱敏后的错误信息和最后的阶段，可重试。Worker 列表每行提供“日志”按钮，通过主机已保存的 SSH 信息读取最近 `journalctl -u orbit-console-worker@<ID>` 输出。
 
 安装成功后 Worker 名称默认取主机名称，并记录 `host_id` 关联。对已安装的主机再次执行会复用同一条 Worker 记录并重新部署；已有手动添加的 Worker 记录仍可在列表中点击“一键部署”/“重新部署”补充 SSH 信息。
 
 点击部署按钮即表示确认使用测试返回的主机指纹并同意目标机变更；后端仍会拒绝缺少指纹或变更确认的 API 请求。
+
+### 目标机预置 JAR（校验后跳过下载）
+
+跨站点传输大 JAR 较慢时，可以先把对应版本、对应平台的 JAR 预置到目标机，再执行正常的部署/重新部署：
+
+```bash
+# 在目标机创建目录并放入与控制面同版本、同平台的 JAR
+# 控制面 Docker 宿主机缓存示例：/opt/orbit-console/data/worker-jars/hadoop-worker_<版本>_<平台>.jar
+ssh root@<目标机> 'mkdir -p /opt/orbit-console/lib'
+scp /path/to/hadoop-worker_<版本>_<平台>.jar root@<目标机>:/opt/orbit-console/lib/hadoop-worker.jar.new
+ssh root@<目标机> 'chmod 0644 /opt/orbit-console/lib/hadoop-worker.jar.new && mv -f /opt/orbit-console/lib/hadoop-worker.jar.new /opt/orbit-console/lib/hadoop-worker.jar'
+```
+
+部署时控制服务会计算所选平台 JAR 的 SHA-256 并通过 `--jar-sha256` 传给 `install-worker.sh`。安装脚本会按以下顺序处理：
+
+1. 若指定了 `--prebuilt-jar PATH`（手动执行脚本时可用），先校验该文件；否则检查目标机最终路径 `<安装根目录>/lib/hadoop-worker.jar`（默认 `/opt/orbit-console/lib/hadoop-worker.jar`）。
+2. 文件存在、非空且 SHA-256 与控制面一致时，直接使用预置文件（校验为 `0644` 权限），打印 `Pre-staged Worker JAR verified ... skipping download`，**跳过从控制服务下载 JAR**，继续配置账号、systemd 服务并重启、注册 Worker。
+3. 文件不存在或校验不一致时，打印提示并回退为正常下载；下载到 `/tmp/tmp.XXXXXXXXXX` 的临时文件同样会校验 SHA-256，不一致会中止安装并清理临时文件。
+4. 自定义 `--install-root` 时预置路径相应为 `<安装根目录>/lib/hadoop-worker.jar`。JAR 的版本或平台不匹配会因校验不一致而回退下载。
+
+控制面仍需能获取同一平台 JAR（本地 `-worker-jar-dir` / 缓存 / `-worker-jar-base-url`），用于计算期望校验值和作为未预置时的下载源。
 
 ## 目标机变更
 
@@ -96,7 +117,7 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 
 普通重启会加载已保存的 Worker 令牌，不再次消耗注册令牌。
 
-安装脚本会把控制服务版本写入 `/etc/orbit-console/worker-<ID>.env` 的 `ORBIT_WORKER_VERSION`，使 Worker 版本与控制台版本保持一致（例如 `v0.3.2`）。Worker 注册和心跳上报该版本，Kudu Worker 列表与 Kudu 工作台据此显示正在运行的 Worker 版本。旧版本安装的 Worker 需要重新部署一次才能更新版本显示。
+安装脚本会把控制服务版本写入 `/etc/orbit-console/worker-<ID>.env` 的 `ORBIT_WORKER_VERSION`，使 Worker 版本与控制台版本保持一致（例如 `v0.3.3`）。Worker 注册和心跳上报该版本，Kudu Worker 列表与 Kudu 工作台据此显示正在运行的 Worker 版本。旧版本安装的 Worker 需要重新部署一次才能更新版本显示。
 
 ## 支持的操作
 

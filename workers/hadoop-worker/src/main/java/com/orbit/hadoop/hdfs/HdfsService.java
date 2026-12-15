@@ -421,7 +421,7 @@ public class HdfsService {
             for (FileStatus status : statuses) {
                 String name = status.getPath().getName();
                 if (status.isFile() && !name.startsWith(".") && !name.startsWith("_")) {
-                    files.add(status.getPath().toString());
+                    files.add(canonicalPath(status.getPath()));
                 }
             }
             Collections.shuffle(files, RANDOM);
@@ -493,7 +493,7 @@ public class HdfsService {
 
     private static HdfsStat toStat(FileStatus status) {
         return new HdfsStat(
-                status.getPath().toString(),
+                canonicalPath(status.getPath()),
                 status.getPath().getName(),
                 status.isDirectory(),
                 status.getLen(),
@@ -502,6 +502,23 @@ public class HdfsService {
                 status.getGroup(),
                 status.getModificationTime() > 0 ? Instant.ofEpochMilli(status.getModificationTime()).toString() : null
         );
+    }
+
+    static String canonicalPath(Path path) {
+        String value = path.toUri().getPath();
+        if (value == null || value.isEmpty()) {
+            value = path.toUri().getRawPath();
+        }
+        if (value == null || value.isEmpty()) {
+            value = path.toString();
+        }
+        int separator = value.indexOf("://");
+        if (separator > 0) {
+            String rest = value.substring(separator + 3);
+            int slash = rest.indexOf('/');
+            value = slash >= 0 ? rest.substring(slash) : "/";
+        }
+        return value.isEmpty() ? "/" : value;
     }
 
     private static byte[] randomBytes(int size) {

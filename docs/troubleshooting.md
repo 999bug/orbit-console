@@ -159,7 +159,7 @@ journalctl -u orbit-console-agent -n 100 --no-pager
 
 1. 先查看 Worker 列表或部署弹窗中的部署进度和最后阶段（`install_message`）；如果 Worker 已经显示在线、版本一致且日志出现 `worker ready`，说明服务实际已安装，可重新部署一次清理旧的失败状态。
 2. 在控制服务主机运行 `make build-worker`。
-3. 确认默认 `bin/hadoop-worker.jar` / `bin/hadoop-worker-<platform>.jar` 或自定义 `worker-jar-dir` 路径存在且非空；若使用按需下载，检查控制服务日志中的下载地址、网络可达性与 `<data-dir>/worker-jars` 缓存权限，内网环境可配置 `ORBITCONSOLE_WORKER_JAR_BASE_URL`。目标主机下载约 200 MB 的 JAR 可能需要数分钟，部署脚本允许最长 20 分钟。
+3. 确认默认 `bin/hadoop-worker.jar` / `bin/hadoop-worker-<platform>.jar` 或自定义 `worker-jar-dir` 路径存在且非空；若使用按需下载，检查控制服务日志中的下载地址、网络可达性与 `<data-dir>/worker-jars` 缓存权限，内网环境可配置 `ORBITCONSOLE_WORKER_JAR_BASE_URL`。目标主机下载约 200 MB 的 JAR 可能需要数分钟，部署脚本允许最长 20 分钟；跨站点较慢时可先把同版本同平台 JAR 预置到目标机 `/opt/orbit-console/lib/hadoop-worker.jar`，部署时会校验 SHA-256，匹配后跳过下载（见 [Hadoop Worker](worker.md#目标机预置-jar校验后跳过下载)）。
 3. 确认目标主机具备 Java 17 或 21、`curl` 和 systemd；Java 24+ 不可用。
 4. 确认目标主机可以访问 `public-url`。
 5. 确认 SSH 账号具备 root 或 sudo 权限。
