@@ -26,6 +26,10 @@ binaries=(
   orbit-console-agent-linux-amd64
   orbit-console-agent-linux-arm64
   hadoop-worker.jar
+  hadoop-worker-apache.jar
+  hadoop-worker-cdh6.jar
+  hadoop-worker-cdp7.jar
+  hadoop-worker-fi6.5.1.jar
 )
 for name in "${binaries[@]}"; do
   if [[ ! -f "bin/$name" ]]; then
@@ -119,7 +123,11 @@ for name in \
   orbit-console-agent-windows-amd64.exe \
   orbit-console-agent-linux-amd64 \
   orbit-console-agent-linux-arm64 \
-  hadoop-worker.jar; do
+  hadoop-worker.jar \
+  hadoop-worker-apache.jar \
+  hadoop-worker-cdh6.jar \
+  hadoop-worker-cdp7.jar \
+  hadoop-worker-fi6.5.1.jar; do
   copy_binary "$windows_dir" "$name"
 done
 
@@ -136,7 +144,11 @@ for arch in amd64 arm64; do
     orbit-console-agent-linux-amd64 \
     orbit-console-agent-linux-arm64 \
     orbit-console-agent-windows-amd64.exe \
-    hadoop-worker.jar; do
+    hadoop-worker.jar \
+    hadoop-worker-apache.jar \
+    hadoop-worker-cdh6.jar \
+    hadoop-worker-cdp7.jar \
+    hadoop-worker-fi6.5.1.jar; do
     copy_binary "$dir" "$name"
   done
 done
@@ -145,6 +157,9 @@ make_zip "$stage" "$windows_name" "$output_dir/${windows_name}.zip"
 make_tar "$stage" "$linux_amd64_name" "$output_dir/${linux_amd64_name}.tar.gz"
 make_tar "$stage" "$linux_arm64_name" "$output_dir/${linux_arm64_name}.tar.gz"
 cp bin/hadoop-worker.jar "$output_dir/hadoop-worker_${version}.jar"
+for profile in apache cdh6 cdp7 fi6.5.1; do
+  cp "bin/hadoop-worker-${profile}.jar" "$output_dir/hadoop-worker_${version}_${profile}.jar"
+done
 
 (
   cd "$output_dir"

@@ -177,7 +177,7 @@ func TestKuduTestScheduleManualRunLifecycleAndHistoryLimit(t *testing.T) {
 	for index := 0; index < 25; index++ {
 		id := "historical-" + strconv.Itoa(index)
 		started := historicalStart + int64(index)
-		if _, err := fixture.server.db.Exec(`INSERT INTO kudu_test_schedule_runs(id, schedule_id, trigger, started_at_ms, finished_at_ms, state, message, tables) VALUES(?, ?, 'SCHEDULE', ?, ?, 'SUCCESS', 'old', '[]')`, id, schedule.ID, started, started); err != nil {
+		if _, err := fixture.server.db.Exec(`INSERT INTO test_schedule_runs(id, schedule_id, trigger, started_at_ms, finished_at_ms, state, message, results) VALUES(?, ?, 'SCHEDULE', ?, ?, 'SUCCESS', 'old', '[]')`, id, schedule.ID, started, started); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -204,7 +204,7 @@ func TestKuduTestScheduleDueSubmissionIsOnceAndUsesCompletionDelay(t *testing.T)
 	fixture := newKuduProtocolFixture(t)
 	schedule := createKuduSchedule(t, fixture, createTestScheduleRequest(t, fixture, "due-test"))
 	now := time.Now().UnixMilli()
-	if _, err := fixture.server.db.Exec(`UPDATE kudu_test_schedules SET next_run_at_ms = ? WHERE id = ?`, now-1000, schedule.ID); err != nil {
+	if _, err := fixture.server.db.Exec(`UPDATE test_schedules SET next_run_at_ms = ? WHERE id = ?`, now-1000, schedule.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.server.runDueKuduTestSchedules(now); err != nil {
@@ -225,7 +225,7 @@ func TestKuduTestScheduleDueSubmissionIsOnceAndUsesCompletionDelay(t *testing.T)
 	}
 	// Run ids and job ids are deliberately distinct; load the linked job from SQLite.
 	var jobID string
-	if err := fixture.server.db.QueryRow(`SELECT job_id FROM kudu_test_schedule_runs WHERE id = ?`, runs[0].ID).Scan(&jobID); err != nil {
+	if err := fixture.server.db.QueryRow(`SELECT job_id FROM test_schedule_runs WHERE id = ?`, runs[0].ID).Scan(&jobID); err != nil {
 		t.Fatal(err)
 	}
 	var job shared.WorkerJob
@@ -242,7 +242,7 @@ func TestKuduTestScheduleDueSubmissionIsOnceAndUsesCompletionDelay(t *testing.T)
 	if count := countKuduTestRows(t, fixture.server, `SELECT COUNT(*) FROM worker_jobs WHERE operation = 'kudu.test.run'`); count != 1 {
 		t.Fatal("schedule ran before completion delay elapsed")
 	}
-	if _, err := fixture.server.db.Exec(`UPDATE kudu_test_schedules SET next_run_at_ms = ? WHERE id = ?`, next-1000, schedule.ID); err != nil {
+	if _, err := fixture.server.db.Exec(`UPDATE test_schedules SET next_run_at_ms = ? WHERE id = ?`, next-1000, schedule.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.server.runDueKuduTestSchedules(next); err != nil {
@@ -263,7 +263,7 @@ func TestKuduTestScheduleEndTimeAndOfflineWorker(t *testing.T) {
 	request.EndAtMs = int64Pointer(time.Now().Add(time.Minute).UnixMilli())
 	schedule := createKuduSchedule(t, fixture, request)
 	now := *request.EndAtMs + 1
-	if _, err := fixture.server.db.Exec(`UPDATE kudu_test_schedules SET next_run_at_ms = ? WHERE id = ?`, now-1000, schedule.ID); err != nil {
+	if _, err := fixture.server.db.Exec(`UPDATE test_schedules SET next_run_at_ms = ? WHERE id = ?`, now-1000, schedule.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.server.runDueKuduTestSchedules(now); err != nil {
@@ -285,7 +285,7 @@ func TestKuduTestScheduleEndTimeAndOfflineWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = time.Now().UnixMilli()
-	if _, err := fixture.server.db.Exec(`UPDATE kudu_test_schedules SET next_run_at_ms = ? WHERE id = ?`, now-1000, offline.ID); err != nil {
+	if _, err := fixture.server.db.Exec(`UPDATE test_schedules SET next_run_at_ms = ? WHERE id = ?`, now-1000, offline.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.server.runDueKuduTestSchedules(now); err != nil {
@@ -334,7 +334,7 @@ func TestKuduTestScheduleCanClearOrRaiseExhaustedLimits(t *testing.T) {
 	request.MaxRuns = intPointer(1)
 	request.EndAtMs = int64Pointer(time.Now().Add(time.Minute).UnixMilli())
 	schedule := createKuduSchedule(t, fixture, request)
-	if _, err := fixture.server.db.Exec(`UPDATE kudu_test_schedules SET enabled = 0, run_count = 1, end_at_ms = ? WHERE id = ?`, time.Now().Add(-time.Minute).UnixMilli(), schedule.ID); err != nil {
+	if _, err := fixture.server.db.Exec(`UPDATE test_schedules SET enabled = 0, run_count = 1, end_at_ms = ? WHERE id = ?`, time.Now().Add(-time.Minute).UnixMilli(), schedule.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -348,7 +348,7 @@ func TestKuduTestScheduleCanClearOrRaiseExhaustedLimits(t *testing.T) {
 		t.Fatalf("limits were not cleared: %+v", cleared)
 	}
 
-	if _, err := fixture.server.db.Exec(`UPDATE kudu_test_schedules SET enabled = 0, max_runs = 1, end_at_ms = ? WHERE id = ?`, time.Now().Add(-time.Minute).UnixMilli(), schedule.ID); err != nil {
+	if _, err := fixture.server.db.Exec(`UPDATE test_schedules SET enabled = 0, max_runs = 1, end_at_ms = ? WHERE id = ?`, time.Now().Add(-time.Minute).UnixMilli(), schedule.ID); err != nil {
 		t.Fatal(err)
 	}
 	request.ClearMaxRuns = false
@@ -375,7 +375,7 @@ func TestKuduTestScheduleManualRunIdempotency(t *testing.T) {
 	if count := countKuduTestRows(t, fixture.server, `SELECT COUNT(*) FROM worker_jobs WHERE operation = 'kudu.test.run'`); count != 1 {
 		t.Fatalf("retry created %d jobs, want 1", count)
 	}
-	if count := countKuduTestRows(t, fixture.server, `SELECT COUNT(*) FROM kudu_test_schedule_runs WHERE schedule_id = ?`, schedule.ID); count != 1 {
+	if count := countKuduTestRows(t, fixture.server, `SELECT COUNT(*) FROM test_schedule_runs WHERE schedule_id = ?`, schedule.ID); count != 1 {
 		t.Fatalf("retry created %d runs, want 1", count)
 	}
 	if count := countKuduTestRows(t, fixture.server, `SELECT COUNT(*) FROM audit_logs WHERE action = 'kudu.test_schedule.run'`); count != 1 {
@@ -439,7 +439,7 @@ func TestKuduTestScheduleManualRunIdempotencyConcurrent(t *testing.T) {
 	if count := countKuduTestRows(t, fixture.server, `SELECT COUNT(*) FROM worker_jobs WHERE operation = 'kudu.test.run'`); count != 1 {
 		t.Fatalf("concurrent retries created %d jobs, want 1", count)
 	}
-	if count := countKuduTestRows(t, fixture.server, `SELECT COUNT(*) FROM kudu_test_schedule_runs WHERE schedule_id = ?`, schedule.ID); count != 1 {
+	if count := countKuduTestRows(t, fixture.server, `SELECT COUNT(*) FROM test_schedule_runs WHERE schedule_id = ?`, schedule.ID); count != 1 {
 		t.Fatalf("concurrent retries created %d runs, want 1", count)
 	}
 }

@@ -62,4 +62,24 @@ public class WorkerException extends RuntimeException {
     public static WorkerException kerberosAuthFailed(String message, Throwable cause) {
         return new WorkerException("KERBEROS_AUTH_FAILED", message, false, cause);
     }
+
+    public static WorkerException outOfScope(String message) {
+        return new WorkerException("RESOURCE_OUT_OF_SCOPE", message, false);
+    }
+
+    public static WorkerException confirmationRequired(String expected) {
+        return new WorkerException("CONFIRMATION_REQUIRED", "confirm must match " + expected, false);
+    }
+
+    public static WorkerException datasourceUnavailable(String code, String message, Throwable cause) {
+        return new WorkerException(code, message, true, cause);
+    }
+
+    public static WorkerException datasourceTimeout(String code, String message, Throwable cause) {
+        return new WorkerException(code, message, true, cause);
+    }
+
+    public static WorkerException datasourceError(String code, String message, Throwable cause) {
+        return new WorkerException(code, message, false, cause);
+    }
 }

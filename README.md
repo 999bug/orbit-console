@@ -25,7 +25,11 @@ Orbit Console 使用 Go 控制服务、Agent（Linux / Windows 10+）、React �
 - 文件浏览、编辑、上传、下载、重命名和删除
 - Cron 变更任务与一次性任务、批量造数、dry-run、文件与字节限额
 - 执行记录、步骤日志与管理操作审计
-- 可选 Kudu Worker 部署、集群管理（支持 Kerberos keytab 认证）、表与分区操作、行读写、维护任务、表比对及测试调度
+- 统一数据源工作台：Kudu、HDFS 文件、Hive 库表、HBase 表的 CRUD 与只读查询
+- 可选 Hadoop Worker 部署：按 `apache` / `cdh6` / `cdp7` / `fi6.5.1` 构建多平台 JAR，Worker 平台与集群平台自动匹配
+- 集群管理支持 Kudu / HDFS / Hive / HBase，支持 Kerberos keytab 认证与 XML 配置/表单混合配置
+- 通用测试调度：对 Kudu / HDFS / Hive / HBase 定时执行造数与变更动作，用于验证全量、增量与定时备份
+- Kudu 维护任务、表比对与测试操作
 
 ## 架构
 
@@ -158,6 +162,8 @@ Agent 安装、ACL 修复和文件任务的完整说明见 [Agent 使用文档](
 | --- | --- |
 | [部署](docs/deployment.md) | 构建、启动、配置、LAN 模式、systemd 与 HTTPS |
 | [Agent 使用](docs/agent.md) | 主机注册、安装、ACL、文件操作与变更任务 |
+| [数据源与 CRUD](docs/data-sources.md) | HDFS / Hive / HBase / Kudu 配置字段、操作矩阵、范围限制与定时测试调度 |
+| [平台兼容](docs/hive-platforms.md) | CDH6 / CDP7 / FusionInsight 6.5.1 / Apache 的平台差异与验收步骤 |
 | [Windows 使用](docs/windows.md) | 控制端启动、增量构建、Windows Agent 安装与计划任务运维 |
 | [Kudu Worker](docs/worker.md) | Worker 构建、部署、注册与服务排查 |
 | [架构说明](docs/architecture.md) | 组件职责、协议流程、数据存储与安全模型 |

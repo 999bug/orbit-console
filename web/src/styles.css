@@ -498,3 +498,97 @@ a { color: var(--teal); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* 通用数据源工作台与分栏布局 */
+.split-workbench {
+  display: grid;
+  grid-template-columns: minmax(240px, 290px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.split-workbench__side { position: sticky; top: 96px; }
+.split-workbench__side > .ant-card-body { padding: 16px 16px 18px; }
+.split-workbench__main { min-width: 0; }
+.entity-list { display: flex; flex-direction: column; gap: 4px; }
+.entity-list__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  color: #38525e;
+  font-size: 13px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entity-list__item:hover { background: #f1f6f7; color: var(--teal); }
+.entity-list__item.is-active { background: var(--kudu-accent-soft); color: var(--teal-dark); border-color: #cfe2e5; font-weight: 600; }
+.entity-list--tables { max-height: 46vh; overflow: auto; }
+.side-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid #e3ecee; }
+.side-section__header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.workbench-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  color: var(--teal-dark);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+}
+.link-button:hover { color: var(--teal); text-decoration: underline; }
+.code-editor {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.schedule-form-grid {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.4fr) repeat(3, minmax(140px, 1fr));
+  gap: 14px 16px;
+  align-items: end;
+}
+.schedule-form-grid > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.action-grid { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.action-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 8px 12px; background: #f7fafb; border: 1px solid #e5edef; border-radius: 6px; }
+.action-row > .ant-checkbox-wrapper { min-width: 150px; }
+.partition-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid #e5edef; border-radius: 5px; background: #f8fafb; }
+.workbench-context-card .kudu-context-ribbon { grid-template-columns: minmax(200px, 1fr) auto minmax(200px, 1fr) minmax(180px, 0.7fr); }
+
+@media (max-width: 1180px) {
+  .schedule-form-grid { grid-template-columns: repeat(2, minmax(160px, 1fr)); }
+  .workbench-context-card .kudu-context-ribbon { grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr); }
+}
+
+@media (max-width: 960px) {
+  .split-workbench { grid-template-columns: 1fr; }
+  .split-workbench__side { position: static; }
+  .entity-list--tables { max-height: 30vh; }
+}
+
+@media (max-width: 760px) {
+  .schedule-form-grid { grid-template-columns: 1fr; }
+  .workbench-context-card .kudu-context-ribbon { grid-template-columns: 1fr; }
+  .workbench-toolbar { align-items: flex-start; flex-direction: column; }
+  .workbench-toolbar > .ant-space { width: 100%; }
+  .action-row { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .action-row > .ant-checkbox-wrapper { min-width: 0; }
+}
+
+
+@media (max-width: 480px) {
+  .workbench-toolbar .ant-space { width: 100%; }
+  .workbench-toolbar .ant-space-item { max-width: 100%; }
+  .workbench-toolbar .ant-input,
+  .workbench-toolbar .ant-input-affix-wrapper,
+  .workbench-toolbar .ant-input-number { max-width: 100%; }
+  .workbench-toolbar .ant-input-number { width: 100%; }
+}

@@ -226,23 +226,32 @@ make build-control
 make build-agent
 ```
 
-### Kudu Worker
+### Hadoop Worker（多平台 JAR）
 
-Worker 不属于默认构建产物，需要单独构建：
+Worker 不属于默认构建产物，需要单独构建。默认 `make build-worker` 会依次使用 `apache` / `cdh6` / `cdp7` / `fi6.5.1` 四个 Maven profile 打包：
 
 ```bash
 make build-worker
 ```
 
-没有 `make` 时可执行：
+生成：
 
-```bash
-mvn -f workers/hadoop-worker/pom.xml package
-mkdir -p bin
-cp workers/hadoop-worker/target/hadoop-worker.jar bin/hadoop-worker.jar
+```text
+bin/hadoop-worker-apache.jar
+bin/hadoop-worker-cdh6.jar
+bin/hadoop-worker-cdp7.jar
+bin/hadoop-worker-fi6.5.1.jar
+bin/hadoop-worker.jar             # apache 构建副本，兼容旧部署与旧 Worker
 ```
 
-控制服务默认从 `<agent-bin-dir>/hadoop-worker.jar` 读取 Worker JAR，也可通过 `-worker-jar` 或 `ORBITCONSOLE_WORKER_JAR` 指定。JAR 不存在或为空时，Worker 部署接口会返回 `503`。
+只构建单个平台：
+
+```bash
+mvn -f workers/hadoop-worker/pom.xml package -P cdh6
+cp workers/hadoop-worker/target/hadoop-worker.jar bin/hadoop-worker-cdh6.jar
+```
+
+控制服务默认从 `<agent-bin-dir>/hadoop-worker-<platform>.jar` 读取对应平台 JAR，旧路径 `<agent-bin-dir>/hadoop-worker.jar` 作为兼容回退；也可通过 `-worker-jar` / `ORBITCONSOLE_WORKER_JAR` 指定兼容 JAR，或通过 `-worker-jar-dir` / `ORBITCONSOLE_WORKER_JAR_DIR` 指定平台 JAR 目录。对应平台 JAR 不存在且回退 JAR 也不存在或为空时，Worker 部署接口会返回 `503`。部署 Worker 时需选择与目标集群一致平台，安装脚本会写入 `ORBIT_WORKER_PLATFORM` 与 `ORBIT_WORKER_CAPABILITIES=kudu,hdfs,hive,hbase`。
 
 ## 启动
 
@@ -326,7 +335,8 @@ curl -fsS http://127.0.0.1:8080/api/health
 | `-public-url` | `ORBITCONSOLE_PUBLIC_URL` | `http://localhost:8080` | Agent 和 Worker 访问控制服务的地址；启动脚本默认 `http://127.0.0.1:8080` |
 | `-data-dir` | `ORBITCONSOLE_DATA_DIR` | `./data` | SQLite 数据目录 |
 | `-agent-bin-dir` | `ORBITCONSOLE_AGENT_BIN_DIR` | `./bin` | Linux Agent 二进制目录 |
-| `-worker-jar` | `ORBITCONSOLE_WORKER_JAR` | `<agent-bin-dir>/hadoop-worker.jar` | Kudu Worker JAR 路径 |
+| `-worker-jar` | `ORBITCONSOLE_WORKER_JAR` | `<agent-bin-dir>/hadoop-worker.jar` | 兼容 Worker JAR 路径 |
+| `-worker-jar-dir` | `ORBITCONSOLE_WORKER_JAR_DIR` | `<worker-jar 所在目录>` | 多平台 Worker JAR 目录（`hadoop-worker-<platform>.jar`） |
 | `-admin-username` | `ORBITCONSOLE_ADMIN_USERNAME` | `admin` | 初始管理员用户名 |
 | `-admin-password` | `ORBITCONSOLE_ADMIN_PASSWORD` | 空 | 初始管理员密码；为空时首次启动生成随机密码 |
 | `-version` | 无 | `dev` | 构建版本标识 |

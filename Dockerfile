@@ -15,6 +15,10 @@ COPY --chmod=0755 bin/orbit-console-control-linux-${TARGETARCH} /app/orbit-conso
 COPY --chmod=0755 bin/orbit-console-agent-linux-amd64 /app/bin/orbit-console-agent-linux-amd64
 COPY --chmod=0755 bin/orbit-console-agent-linux-arm64 /app/bin/orbit-console-agent-linux-arm64
 COPY --chmod=0755 bin/orbit-console-agent-windows-amd64.exe /app/bin/orbit-console-agent-windows-amd64.exe
+COPY bin/hadoop-worker-apache.jar /app/bin/hadoop-worker-apache.jar
+COPY bin/hadoop-worker-cdh6.jar /app/bin/hadoop-worker-cdh6.jar
+COPY bin/hadoop-worker-cdp7.jar /app/bin/hadoop-worker-cdp7.jar
+COPY bin/hadoop-worker-fi6.5.1.jar /app/bin/hadoop-worker-fi6.5.1.jar
 COPY bin/hadoop-worker.jar /app/bin/hadoop-worker.jar
 
 ENV ORBITCONSOLE_LISTEN=0.0.0.0:8080 \

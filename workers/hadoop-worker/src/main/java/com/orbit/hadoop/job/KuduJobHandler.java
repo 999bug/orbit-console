@@ -39,7 +39,7 @@ import java.util.Map;
  * 作业执行边界：校验控制面下发的显式集群配置，并为每次作业创建、关闭独立运行时。
  */
 @Component
-public class KuduJobHandler {
+public class KuduJobHandler implements JobHandler {
 
     private static final Logger log = LoggerFactory.getLogger(KuduJobHandler.class);
     private static final List<String> OPERATIONS = List.of(

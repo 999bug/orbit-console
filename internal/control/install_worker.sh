@@ -9,6 +9,8 @@ WORKER_VERSION=""
 INSTALL_ROOT="/opt/orbit-console"
 DATA_ROOT="/var/lib/orbit-console-worker"
 SERVICE_USER="orbit-worker"
+PLATFORM="apache"
+CAPABILITIES="kudu,hdfs,hive,hbase"
 CHANGES_CONFIRMED=false
 
 while [[ $# -gt 0 ]]; do
@@ -22,6 +24,8 @@ while [[ $# -gt 0 ]]; do
     --install-root) INSTALL_ROOT="${2:-}"; shift 2 ;;
     --data-root) DATA_ROOT="${2:-}"; shift 2 ;;
     --service-user) SERVICE_USER="${2:-}"; shift 2 ;;
+    --platform) PLATFORM="${2:-}"; shift 2 ;;
+    --capabilities) CAPABILITIES="${2:-}"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -44,6 +48,14 @@ if [[ "$SERVER" != http://* && "$SERVER" != https://* || "$SERVER" == *$'\n'* ||
 fi
 if [[ "$INSTALL_ROOT" != /* || "$DATA_ROOT" != /* || "$INSTALL_ROOT" == *$'\n'* || "$DATA_ROOT" == *$'\n'* ]]; then
   echo "install and data roots must be absolute Linux paths without newlines" >&2
+  exit 2
+fi
+case "$PLATFORM" in
+  apache|cdh6|cdp7|fi6.5.1) ;;
+  *) echo "unsupported worker platform: $PLATFORM" >&2; exit 2 ;;
+esac
+if [[ -z "$CAPABILITIES" || "$CAPABILITIES" == *$'\n'* ]]; then
+  echo "invalid worker capabilities" >&2
   exit 2
 fi
 for command in systemctl curl getent groupadd useradd install mktemp; do
@@ -151,7 +163,8 @@ ORBIT_WORKER_SERVER="$(escape_unit "$SERVER")"
 ORBIT_WORKER_ENROLLMENT_TOKEN="$(escape_unit "$TOKEN")"
 ORBIT_WORKER_NAME="$(escape_unit "$WORKER_NAME")"
 ORBIT_WORKER_VERSION="$(escape_unit "$WORKER_VERSION")"
-ORBIT_WORKER_CAPABILITIES="kudu"
+ORBIT_WORKER_PLATFORM="$(escape_unit "$PLATFORM")"
+ORBIT_WORKER_CAPABILITIES="$(escape_unit "$CAPABILITIES")"
 ORBIT_WORKER_STATE_FILE="$(escape_unit "$STATE_FILE")"
 EOF
 chmod 0600 "$ENV_FILE"

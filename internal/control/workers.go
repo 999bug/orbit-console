@@ -13,13 +13,13 @@ import (
 	"orbit-console/internal/shared"
 )
 
-const workerColumns = `id, name, host_id, capabilities, status, last_seen_at, version, os, arch, hostname, worker_token_hash, install_state, install_error, created_at, updated_at`
+const workerColumns = `id, name, host_id, platform, capabilities, status, last_seen_at, version, os, arch, hostname, worker_token_hash, install_state, install_error, created_at, updated_at`
 
 func scanWorker(scanner rowScanner) (shared.Worker, error) {
 	var worker shared.Worker
 	var capabilities, tokenHash string
 	if err := scanner.Scan(
-		&worker.ID, &worker.Name, &worker.HostID, &capabilities, &worker.Status, &worker.LastSeenAt,
+		&worker.ID, &worker.Name, &worker.HostID, &worker.Platform, &capabilities, &worker.Status, &worker.LastSeenAt,
 		&worker.Version, &worker.OS, &worker.Arch, &worker.Hostname, &tokenHash,
 		&worker.InstallState, &worker.InstallError,
 		&worker.CreatedAt, &worker.UpdatedAt,
@@ -77,6 +77,7 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	var request struct {
 		Name         string   `json:"name"`
+		Platform     string   `json:"platform"`
 		Capabilities []string `json:"capabilities"`
 	}
 	if err := readJSON(r, &request); err != nil {
@@ -84,14 +85,15 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request.Name = strings.TrimSpace(request.Name)
+	request.Platform = strings.ToLower(strings.TrimSpace(request.Platform))
 	capabilities, err := normalizeCapabilities(request.Capabilities)
-	if err != nil || !validWorkerName(request.Name) {
+	if err != nil || !validWorkerName(request.Name) || (request.Platform != "" && !clusterPlatforms[request.Platform]) {
 		writeError(w, http.StatusBadRequest, "invalid worker settings")
 		return
 	}
 	capabilitiesJSON, _ := json.Marshal(capabilities)
 	now := time.Now().UTC()
-	result, err := s.db.Exec(`INSERT INTO workers(name, capabilities, created_at, updated_at) VALUES(?, ?, ?, ?)`, request.Name, string(capabilitiesJSON), now, now)
+	result, err := s.db.Exec(`INSERT INTO workers(name, platform, capabilities, created_at, updated_at) VALUES(?, ?, ?, ?, ?)`, request.Name, request.Platform, string(capabilitiesJSON), now, now)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			writeError(w, http.StatusConflict, "worker name already exists")
@@ -116,7 +118,7 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	worker.EnrollmentToken = token
-	s.audit(user, r, "worker.create", "worker", fmt.Sprint(id), map[string]any{"name": worker.Name, "capabilities": capabilities})
+	s.audit(user, r, "worker.create", "worker", fmt.Sprint(id), map[string]any{"name": worker.Name, "platform": worker.Platform, "capabilities": capabilities})
 	writeJSON(w, http.StatusCreated, worker)
 }
 
@@ -196,6 +198,11 @@ func (s *Server) handleWorkerEnroll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid worker capabilities")
 		return
 	}
+	requestPlatform := strings.ToLower(strings.TrimSpace(request.Platform))
+	if requestPlatform != "" && !clusterPlatforms[requestPlatform] {
+		writeError(w, http.StatusBadRequest, "invalid worker platform")
+		return
+	}
 	tokenHash := hashToken(request.EnrollmentToken)
 	var workerID int64
 	var expectedName string
@@ -218,6 +225,13 @@ func (s *Server) handleWorkerEnroll(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if worker.Platform != "" && requestPlatform != "" && worker.Platform != requestPlatform {
+		writeError(w, http.StatusForbidden, "worker platform does not match enrollment")
+		return
+	}
+	if requestPlatform == "" {
+		requestPlatform = worker.Platform
+	}
 	workerToken, err := randomToken("orbit_worker_", 32)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create worker token")
@@ -225,8 +239,8 @@ func (s *Server) handleWorkerEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	capabilitiesJSON, _ := json.Marshal(capabilities)
 	now := time.Now().UTC()
-	result, err := s.db.Exec(`UPDATE workers SET capabilities = ?, worker_token_hash = ?, enrollment_used_at = ?, version = ?, os = ?, arch = ?, hostname = ?, last_seen_at = ?, status = 'online', updated_at = ? WHERE id = ? AND enrollment_token_hash = ? AND enrollment_used_at IS NULL AND enrollment_expires_at > ?`,
-		string(capabilitiesJSON), hashToken(workerToken), now, request.Version, request.OS, request.Arch, request.Hostname, now, now, workerID, tokenHash, now)
+	result, err := s.db.Exec(`UPDATE workers SET platform = ?, capabilities = ?, worker_token_hash = ?, enrollment_used_at = ?, version = ?, os = ?, arch = ?, hostname = ?, last_seen_at = ?, status = 'online', updated_at = ? WHERE id = ? AND enrollment_token_hash = ? AND enrollment_used_at IS NULL AND enrollment_expires_at > ?`,
+		requestPlatform, string(capabilitiesJSON), hashToken(workerToken), now, request.Version, request.OS, request.Arch, request.Hostname, now, now, workerID, tokenHash, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to enroll worker")
 		return
@@ -261,7 +275,7 @@ func (s *Server) handleWorkerHeartbeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func normalizeCapabilities(values []string) ([]string, error) {
-	allowed := map[string]bool{"file": true, "kudu": true, "hive": true, "hdfs": true}
+	allowed := map[string]bool{"file": true, "kudu": true, "hive": true, "hdfs": true, "hbase": true}
 	seen := make(map[string]bool)
 	result := make([]string, 0, len(values))
 	for _, value := range values {
@@ -305,6 +319,45 @@ func (s *Server) onlineWorkerForCapability(capability string) (shared.Worker, er
 			return shared.Worker{}, err
 		}
 		if workerOnline(worker) && workerHasCapability(worker, capability) {
+			return worker, nil
+		}
+	}
+	return shared.Worker{}, sql.ErrNoRows
+}
+
+func clusterPlatform(cluster shared.Cluster) string {
+	if cluster.Config == nil {
+		return ""
+	}
+	platform, _ := cluster.Config["platform"].(string)
+	return strings.ToLower(strings.TrimSpace(platform))
+}
+
+func workerMatchesCluster(worker shared.Worker, cluster shared.Cluster) bool {
+	if !workerOnline(worker) || !workerHasCapability(worker, cluster.Type) {
+		return false
+	}
+	switch cluster.Type {
+	case "hdfs", "hive", "hbase":
+		platform := clusterPlatform(cluster)
+		return platform != "" && worker.Platform == platform
+	default:
+		return true
+	}
+}
+
+func (s *Server) onlineWorkerForCluster(cluster shared.Cluster) (shared.Worker, error) {
+	rows, err := s.db.Query(`SELECT ` + workerColumns + ` FROM workers ORDER BY id`)
+	if err != nil {
+		return shared.Worker{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		worker, err := scanWorker(rows)
+		if err != nil {
+			return shared.Worker{}, err
+		}
+		if workerMatchesCluster(worker, cluster) {
 			return worker, nil
 		}
 	}

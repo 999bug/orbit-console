@@ -31,3 +31,11 @@
 - 已使用原生 Playwright 完成登录后 UI 验证，覆盖凭据创建、保护目录编辑、一键添加表单、已保存凭据选择和仪表盘计数，无控制台错误。
 - 已重新生成 Windows amd64 控制端/Agent、Linux amd64/arm64 控制端/Agent；二进制架构检查通过，Windows 控制端健康检查、登录、主机 API 和前端资源冒烟测试通过。
 - 已停止本轮隔离服务并清理临时数据库、Cookie、截图和 UI 测试脚本。
+
+## 2026-12-15
+- ✅ 已完成（Mock/单元层面）：HDFS / Hive / HBase CRUD、Kerberos、四平台 Worker 构建与通用定时测试调度，以及前端多数据源布局重构。
+  - 控制面：集群类型扩展与配置校验（HDFS/Hive/HBase、platform、范围限制、可选 Kerberos）、Hive 密码 AES-GCM 加密/脱敏/派发时注入、Worker platform 与平台 JAR 选择、操作白名单与资源锁泛化、`test_schedules` / `test_schedule_runs` 通用调度与旧 Kudu 调度幂等迁移、旧 `/api/kudu/test-schedules` 兼容层。
+  - Worker：Maven 四 profile（apache/cdh6/cdp7/fi6.5.1），`JobRouter` 分派到 Kudu/HDFS/Hive/HBase Handler，`PlatformProfile` 平台差异集中处理，`HadoopKerberos`/`KerberosLogin` 泛化，HDFS/Hive/HBase 连接与 CRUD/定时测试动作实现，`@Primary JobRouter` 修复 Spring 多 Handler 注入歧义。
+  - 前端：导航按“数据源工作台 / 集群与节点 / 测试与任务 / 主机与变更 / 系统”重组；新增 HDFS 文件、Hive 库表、HBase 表、通用测试调度与任务中心页面；统一目标栏/分节导航/页头/样式与响应式布局；集群表单按类型动态字段，Worker 部署选择平台 JAR；保留旧 Kudu 路由兼容。
+  - 验证：`go test ./...` 与 `go vet ./...` 通过；Java 四 profile `mvn test` 全部通过；四 profile `package` 生成 `bin/hadoop-worker-{apache,cdh6,cdp7,fi6.5.1}.jar`（约 196–421 MB）；`bash scripts/build-all.sh` 通过；Playwright 在 1440/768 及 390 宽度完成登录、导航、集群表单、HDFS/Hive/HBase 工作台、测试调度、Worker 与任务中心验证，无控制台错误、无横向溢出（使用 Mock Worker，截图位于临时目录）。
+  - 待完成：真实 Apache / CDH6 / CDP7 / FI6.5.1 集群的连接、Kerberos、HA 与 CRUD/定时动作验收（需提供可访问测试集群、Worker 主机、配置文件与 keytab）；按 `docs/hive-platforms.md` 步骤执行 `tests/bigdata-crud-smoke.py` 并回填结果。

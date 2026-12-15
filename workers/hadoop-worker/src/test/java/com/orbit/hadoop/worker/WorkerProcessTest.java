@@ -323,7 +323,38 @@ class WorkerProcessTest {
     @Test
     void unsupportedCapabilityIsRejectedBeforeEnrollment() {
         WorkerProperties properties = properties();
-        properties.setCapabilities(List.of("kudu", "hive"));
+        properties.setCapabilities(List.of("kudu", "spark"));
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
+
+        assertThrows(IllegalStateException.class, process::run);
+
+        verify(client, never()).enroll(any(), any(), any(), any());
+    }
+
+    @Test
+    void enrollsDatasourceCapabilitiesAndReportsPlatform() {
+        WorkerProperties properties = properties();
+        properties.setCapabilities(new java.util.ArrayList<>(List.of("kudu", "hdfs", "hive", "hbase")));
+        properties.setPlatform("cdh6");
+        when(client.enroll(eq("enroll-token"), eq("worker-1"), eq(List.of("kudu", "hdfs", "hive", "hbase")), any(WorkerInfo.class)))
+                .thenReturn(new EnrollmentResponse("7", "worker-token"));
+        WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
+        when(client.nextJob("worker-token")).thenAnswer(invocation -> {
+            process.stop();
+            return Optional.empty();
+        });
+
+        process.run();
+
+        ArgumentCaptor<WorkerInfo> info = ArgumentCaptor.forClass(WorkerInfo.class);
+        verify(client).enroll(eq("enroll-token"), eq("worker-1"), eq(List.of("kudu", "hdfs", "hive", "hbase")), info.capture());
+        assertEquals("cdh6", info.getValue().platform());
+    }
+
+    @Test
+    void unsupportedPlatformIsRejectedBeforeEnrollment() {
+        WorkerProperties properties = properties();
+        properties.setPlatform("unknown-platform");
         WorkerProcess process = new WorkerProcess(properties, client, handler, credentialStore, clock(), duration -> true);
 
         assertThrows(IllegalStateException.class, process::run);

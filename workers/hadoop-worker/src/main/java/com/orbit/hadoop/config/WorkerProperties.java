@@ -13,7 +13,8 @@ public class WorkerProperties {
     private String enrollmentToken;
     private String stateFile;
     private String name;
-    private List<String> capabilities = new ArrayList<>(List.of("kudu"));
+    private String platform = "";
+    private List<String> capabilities = new ArrayList<>(List.of("kudu", "hdfs", "hive", "hbase"));
     private String version = "dev";
     private Duration pollInterval = Duration.ofSeconds(2);
     private Duration connectTimeout = Duration.ofSeconds(5);
@@ -49,6 +50,14 @@ public class WorkerProperties {
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public String getPlatform() {
+        return platform;
+    }
+
+    public void setPlatform(String platform) {
+        this.platform = platform;
     }
 
     public List<String> getCapabilities() {

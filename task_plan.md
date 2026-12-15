@@ -11,6 +11,7 @@
 - [x] 5. 联调、单元测试、构建 Windows/Linux 控制服务和 Linux Agent
 - [x] 6. 验证安全边界和核心使用流程，整理启动说明
 - [x] 7. 主机保护目录编辑、SSH 凭据管理、凭据一键添加与概览统计修正
+- [x] 8. Kudu 集群 Kerberos 认证、HDFS/Hive/HBase CRUD 与定时测试调度、多平台 Worker 与前端多数据源布局重构（真实集群验收待提供环境）
 
 ## 关键决策
 - 控制服务与 Agent 使用 Go；管理端使用 React + TypeScript + Vite。

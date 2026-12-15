@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -14,6 +15,47 @@ import (
 )
 
 var supportedWorkerOperations = map[string]bool{
+	"hdfs.cluster.test":       true,
+	"hdfs.fs.list":            true,
+	"hdfs.fs.stat":            true,
+	"hdfs.fs.mkdir":           true,
+	"hdfs.fs.write":           true,
+	"hdfs.fs.read":            true,
+	"hdfs.fs.rename":          true,
+	"hdfs.fs.delete":          true,
+	"hdfs.test.run":           true,
+	"hive.cluster.test":       true,
+	"hive.databases.list":     true,
+	"hive.database.create":    true,
+	"hive.database.drop":      true,
+	"hive.tables.list":        true,
+	"hive.table.describe":     true,
+	"hive.table.query":        true,
+	"hive.sql.readonly":       true,
+	"hive.table.create":       true,
+	"hive.table.drop":         true,
+	"hive.table.rename":       true,
+	"hive.table.columns.add":  true,
+	"hive.partitions.list":    true,
+	"hive.partition.add":      true,
+	"hive.partition.drop":     true,
+	"hive.rows.insert":        true,
+	"hive.table.truncate":     true,
+	"hive.test.run":           true,
+	"hbase.cluster.test":      true,
+	"hbase.namespaces.list":   true,
+	"hbase.namespace.create":  true,
+	"hbase.namespace.delete":  true,
+	"hbase.tables.list":       true,
+	"hbase.table.describe":    true,
+	"hbase.table.create":      true,
+	"hbase.table.drop":        true,
+	"hbase.table.truncate":    true,
+	"hbase.rows.get":          true,
+	"hbase.rows.scan":         true,
+	"hbase.rows.put":          true,
+	"hbase.rows.delete":       true,
+	"hbase.test.run":          true,
 	"kudu.cluster.test":       true,
 	"kudu.cluster.status":     true,
 	"kudu.tables.list":        true,
@@ -109,32 +151,44 @@ func (s *Server) workerJobByID(id string) (shared.WorkerJob, error) {
 }
 
 func workerJobForBrowser(job shared.WorkerJob) shared.WorkerJob {
-	if job.Operation != "kudu.compare.run" {
-		return job
-	}
-	if job.TargetCluster != nil {
+	if job.Operation == "kudu.compare.run" && job.TargetCluster != nil {
 		job.TargetCluster = &shared.WorkerJobTargetCluster{
 			ID: job.TargetCluster.ID, Name: job.TargetCluster.Name, Type: job.TargetCluster.Type, Enabled: job.TargetCluster.Enabled,
 		}
 	}
 	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal(job.Payload, &envelope); err != nil || envelope["target_cluster"] == nil {
+	if err := json.Unmarshal(job.Payload, &envelope); err != nil {
 		return job
 	}
-	var target shared.Cluster
-	if err := json.Unmarshal(envelope["target_cluster"], &target); err != nil {
-		return job
+	changed := false
+	if rawCluster, ok := envelope["cluster"]; ok {
+		var cluster shared.Cluster
+		if json.Unmarshal(rawCluster, &cluster) == nil {
+			cluster.Config = clusterConfigForBrowser(cluster.Type, cluster.Config)
+			if encoded, err := json.Marshal(cluster); err == nil {
+				envelope["cluster"] = encoded
+				changed = true
+			}
+		}
 	}
-	safeTarget, err := json.Marshal(shared.WorkerJobTargetCluster{
-		ID: target.ID, Name: target.Name, Type: target.Type, Enabled: target.Enabled,
-	})
-	if err != nil {
-		return job
+	if job.Operation == "kudu.compare.run" {
+		if rawTarget, ok := envelope["target_cluster"]; ok {
+			var target shared.Cluster
+			if json.Unmarshal(rawTarget, &target) == nil {
+				safeTarget, err := json.Marshal(shared.WorkerJobTargetCluster{
+					ID: target.ID, Name: target.Name, Type: target.Type, Enabled: target.Enabled,
+				})
+				if err == nil {
+					envelope["target_cluster"] = safeTarget
+					changed = true
+				}
+			}
+		}
 	}
-	envelope["target_cluster"] = safeTarget
-	payload, err := json.Marshal(envelope)
-	if err == nil {
-		job.Payload = payload
+	if changed {
+		if payload, err := json.Marshal(envelope); err == nil {
+			job.Payload = payload
+		}
 	}
 	return job
 }
@@ -374,8 +428,16 @@ func (s *Server) createWorkerJobTx(tx *sql.Tx, workerID int64, cluster shared.Cl
 	if !workerHasCapability(worker, cluster.Type) {
 		return shared.WorkerJob{}, false, invalidJob(fmt.Sprintf("worker does not support %s", cluster.Type))
 	}
+	if cluster.Type == "hdfs" || cluster.Type == "hive" || cluster.Type == "hbase" {
+		if clusterPlatform(cluster) == "" || worker.Platform != clusterPlatform(cluster) {
+			return shared.WorkerJob{}, false, invalidJob(fmt.Sprintf("worker platform %q does not match cluster platform %q", worker.Platform, clusterPlatform(cluster)))
+		}
+	}
 	if !workerOnline(worker) {
 		return shared.WorkerJob{}, false, invalidJob("worker is offline")
+	}
+	if err := validateDatasourceJob(cluster, operation, payload); err != nil {
+		return shared.WorkerJob{}, false, err
 	}
 	envelope, locks, err := s.prepareWorkerJobPayloadTx(tx, cluster, operation, payload)
 	if err != nil {
@@ -437,6 +499,11 @@ func (s *Server) handleWorkerNextJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if job == nil {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := s.injectWorkerJobSecrets(job); err != nil {
+		log.Printf("worker job %s secret injection failed: %v", job.ID, err)
+		writeError(w, http.StatusInternalServerError, "failed to prepare job credentials")
 		return
 	}
 	writeJSON(w, http.StatusOK, job)
@@ -710,9 +777,68 @@ func recoverExpiredWorkerJobsTx(tx *sql.Tx, now time.Time) error {
 	return err
 }
 
+func (s *Server) injectWorkerJobSecrets(job *shared.WorkerJob) error {
+	if job == nil || len(job.Payload) == 0 {
+		return nil
+	}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(job.Payload, &envelope); err != nil {
+		return nil
+	}
+	rawCluster, ok := envelope["cluster"]
+	if !ok {
+		return nil
+	}
+	var cluster shared.Cluster
+	if err := json.Unmarshal(rawCluster, &cluster); err != nil {
+		return nil
+	}
+	if cluster.Type != "hive" {
+		return nil
+	}
+	ciphertext, _ := cluster.Config["password_ciphertext"].(string)
+	if ciphertext == "" && cluster.Config["password"] == nil {
+		return nil
+	}
+	config := make(map[string]any, len(cluster.Config))
+	for key, value := range cluster.Config {
+		config[key] = value
+	}
+	delete(config, "password_ciphertext")
+	delete(config, "password_configured")
+	if ciphertext != "" {
+		password, err := s.decryptClusterPassword(cluster)
+		if err != nil {
+			return err
+		}
+		if password != "" {
+			config["password"] = password
+		} else {
+			delete(config, "password")
+		}
+	}
+	cluster.Config = config
+	encoded, err := json.Marshal(cluster)
+	if err != nil {
+		return err
+	}
+	envelope["cluster"] = encoded
+	payload, err := json.Marshal(envelope)
+	if err != nil {
+		return err
+	}
+	job.Payload = payload
+	return nil
+}
+
 func destructiveWorkerOperation(operation string) bool {
 	switch strings.ToLower(strings.TrimSpace(operation)) {
 	case "kudu.table.drop", "kudu.table.rename", "kudu.table.columns.add", "kudu.table.columns.drop", "kudu.rows.mutate", "kudu.table.truncate", "kudu.tables.drop", "kudu.test.run", "kudu.table.replicas":
+		return true
+	case "hdfs.fs.write", "hdfs.fs.rename", "hdfs.fs.delete", "hdfs.test.run",
+		"hive.database.drop", "hive.table.drop", "hive.table.rename", "hive.table.columns.add",
+		"hive.partition.add", "hive.partition.drop", "hive.rows.insert", "hive.table.truncate", "hive.test.run",
+		"hbase.namespace.delete", "hbase.table.drop", "hbase.table.truncate", "hbase.rows.put", "hbase.rows.delete", "hbase.test.run":
 		return true
 	default:
 		return false

@@ -25,6 +25,9 @@ import type {
   SSHTestResult,
   TaskInput,
   TaskRun,
+  TestSchedule,
+  TestScheduleInput,
+  TestScheduleRun,
   User,
   Worker,
   WorkerInput,
@@ -273,8 +276,11 @@ export const api = {
       body: JSON.stringify(input),
     });
   },
-  provisionHostWorker(hostId: number) {
-    return request<WorkerProvisionResult>(`/api/hosts/${hostId}/worker`, { method: 'POST' });
+  provisionHostWorker(hostId: number, platform?: string) {
+    return request<WorkerProvisionResult>(`/api/hosts/${hostId}/worker`, {
+      method: 'POST',
+      body: JSON.stringify(platform ? { platform } : {}),
+    });
   },
   deleteWorker(id: number) {
     return request<void>(`/api/workers/${id}`, { method: 'DELETE' });
@@ -297,6 +303,39 @@ export const api = {
   },
   cancelJob(id: string, signal?: AbortSignal) {
     return request<Job>(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST', signal });
+  },
+  testSchedules(clusterType?: string, signal?: AbortSignal) {
+    return request<TestSchedule[]>(`/api/test-schedules${queryString({ cluster_type: clusterType })}`, { signal });
+  },
+  createTestSchedule(input: TestScheduleInput) {
+    return request<TestSchedule>('/api/test-schedules', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+  updateTestSchedule(id: string, input: TestScheduleInput) {
+    return request<TestSchedule>(`/api/test-schedules/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+  },
+  deleteTestSchedule(id: string) {
+    return request<void>(`/api/test-schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  runTestSchedule(id: string, idempotencyKey?: string) {
+    return request<Job>(`/api/test-schedules/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      body: JSON.stringify(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+    });
+  },
+  toggleTestSchedule(id: string, enabled: boolean) {
+    return request<TestSchedule>(`/api/test-schedules/${encodeURIComponent(id)}/toggle`, {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    });
+  },
+  testScheduleRuns(id: string, signal?: AbortSignal) {
+    return request<TestScheduleRun[]>(`/api/test-schedules/${encodeURIComponent(id)}/runs`, { signal });
   },
   kuduTestSchedules(signal?: AbortSignal) {
     return request<KuduTestSchedule[]>('/api/kudu/test-schedules', { signal });

@@ -1,8 +1,9 @@
 import { CloudDownloadOutlined, DeploymentUnitOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Modal, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
+import { PLATFORM_OPTIONS, platformLabel } from '@/lib/datasource';
 import type { Host, Worker } from '@/types';
 
 interface HostWorkerInstallModalProps {
@@ -40,6 +41,7 @@ export function HostWorkerInstallModal({ open, onClose, onInstalled }: HostWorke
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [selectedId, setSelectedId] = useState<number>();
+  const [platform, setPlatform] = useState('apache');
   const [installing, setInstalling] = useState(false);
 
   const load = useCallback(() => {
@@ -80,7 +82,7 @@ export function HostWorkerInstallModal({ open, onClose, onInstalled }: HostWorke
   const install = () => {
     if (!selectedHost) return;
     modal.confirm({
-      title: `在主机「${selectedHost.name}」安装 Kudu Worker？`,
+      title: `在主机「${selectedHost.name}」安装 ${platformLabel(platform)} Worker？`,
       content: (
         <div>
           <p>将使用主机已保存的 SSH 凭据和指纹，通过 install-worker.sh 安装并启动系统服务。</p>
@@ -92,11 +94,11 @@ export function HostWorkerInstallModal({ open, onClose, onInstalled }: HostWorke
       onOk: async () => {
         setInstalling(true);
         try {
-          const result = await api.provisionHostWorker(selectedHost.id);
+          const result = await api.provisionHostWorker(selectedHost.id, platform);
           message.success(`已提交后台安装，完成状态会自动刷新`);
           onInstalled(result.worker);
         } catch (reason) {
-          message.error(reason instanceof Error ? reason.message : 'Kudu Worker 安装提交失败');
+          message.error(reason instanceof Error ? reason.message : 'Worker 安装提交失败');
           throw reason;
         } finally {
           setInstalling(false);
@@ -143,7 +145,7 @@ export function HostWorkerInstallModal({ open, onClose, onInstalled }: HostWorke
   return (
     <Modal
       open={open}
-      title={<span><CloudDownloadOutlined /> 从主机一键安装 Kudu Worker</span>}
+      title={<span><CloudDownloadOutlined /> 从主机一键安装 Worker</span>}
       width={760}
       onCancel={onClose}
       maskClosable={!installing}
@@ -157,7 +159,7 @@ export function HostWorkerInstallModal({ open, onClose, onInstalled }: HostWorke
           disabled={!selectedState || !selectableKinds.includes(selectedState.kind)}
           onClick={install}
         >
-          {selectedState?.kind === 'installed' ? '重新部署' : selectedState?.kind === 'failed' ? '重试安装' : '安装 Kudu Worker'}
+          {selectedState?.kind === 'installed' ? '重新部署' : selectedState?.kind === 'failed' ? '重试安装' : '安装 Worker'}
         </Button>,
       ]}
     >
@@ -166,8 +168,14 @@ export function HostWorkerInstallModal({ open, onClose, onInstalled }: HostWorke
         type="info"
         showIcon
         message="复用主机已保存的 SSH 安装信息"
-        description="主机管理安装 Agent 时不会附带 Kudu 运行时；这里只为选中的 Linux 主机追加 Kudu Worker。未保存 SSH 安装信息的主机，请先在主机管理中完成一次 SSH 安装。"
+        description="主机管理安装 Agent 时不会附带大数据运行时；这里只为选中的 Linux 主机追加 Worker，并按所选平台下发对应 JAR。未保存 SSH 安装信息的主机，请先在主机管理中完成一次 SSH 安装。"
       />
+      <Space className="section-gap-small" wrap>
+        <Typography.Text>Worker 平台</Typography.Text>
+        <Select value={platform} onChange={setPlatform} style={{ width: 210 }}
+          options={PLATFORM_OPTIONS.map((item) => ({ value: item.value, label: item.label }))} />
+        <Typography.Text type="secondary">集群平台需与 Worker 平台一致，请确认目标主机可访问对应平台集群</Typography.Text>
+      </Space>
       {error && <Alert className="section-gap-small" type="error" showIcon message={error} />}
       <Table<Host>
         rowKey="id"

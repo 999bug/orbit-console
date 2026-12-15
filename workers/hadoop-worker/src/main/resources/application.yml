@@ -7,7 +7,8 @@ spring:
 orbit:
   worker:
     version: ${ORBIT_WORKER_VERSION:dev}
-    capabilities: kudu
+    capabilities: ${ORBIT_WORKER_CAPABILITIES:kudu,hdfs,hive,hbase}
+    platform: ${ORBIT_WORKER_PLATFORM:}
     state-file: ${ORBIT_WORKER_STATE_FILE:}
     poll-interval: 2s
     connect-timeout: 5s
@@ -31,6 +32,20 @@ orbit:
       batch-bytes: 1048576
     write:
       batch-size: 1000
+  datasource:
+    hdfs:
+      preview-max-bytes: 262144
+      write-max-bytes: 16777216
+      list-max-entries: 1000
+    hive:
+      query-timeout-seconds: 60
+      max-rows: 500
+      max-read-only-rows: 200
+    hbase:
+      scan-max-rows: 500
+      scan-max-bytes: 1048576
+      rpc-timeout-ms: 30000
+      batch-size: 200
 
 logging:
   level:

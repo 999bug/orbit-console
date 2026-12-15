@@ -10,6 +10,7 @@ import { StatusTag } from '@/components/StatusTag';
 import { WorkerDeployModal } from '@/components/WorkerDeployModal';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
+import { platformLabel } from '@/lib/datasource';
 import { formatDateTime } from '@/lib/format';
 import type { Worker } from '@/types';
 
@@ -57,7 +58,7 @@ export function WorkersPage() {
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase();
     if (!keyword) return workers;
-    return workers.filter((worker) => [worker.name, worker.hostname, worker.os, worker.arch].some((value) => value?.toLowerCase().includes(keyword)));
+    return workers.filter((worker) => [worker.name, worker.hostname, worker.os, worker.arch, worker.platform, ...worker.capabilities].some((value) => value?.toLowerCase().includes(keyword)));
   }, [workers, search]);
 
   const openCreate = () => {
@@ -119,9 +120,15 @@ export function WorkersPage() {
       ),
     },
     {
+      title: '平台',
+      dataIndex: 'platform',
+      width: 130,
+      render: (platform?: string) => platform ? <Tag color="geekblue">{platformLabel(platform)}</Tag> : <Tag>未上报</Tag>,
+    },
+    {
       title: '能力',
       dataIndex: 'capabilities',
-      width: 130,
+      width: 190,
       render: (capabilities: string[]) => <Space size={[4, 4]} wrap>{capabilities.map((capability) => <Tag key={capability} color="blue">{capability}</Tag>)}</Space>,
     },
     {
@@ -155,11 +162,11 @@ export function WorkersPage() {
     <div>
       <div className="page-header">
         <div>
-          <Typography.Title level={2} className="page-header__title">Kudu Worker</Typography.Title>
-          <Typography.Text type="secondary">通过 SSH 自动部署、注册和管理 Kudu Worker 系统服务</Typography.Text>
+          <Typography.Title level={2} className="page-header__title">Worker 管理</Typography.Title>
+          <Typography.Text type="secondary">通过 SSH 自动部署、注册和管理支持 Kudu / HDFS / Hive / HBase 的 Worker 系统服务</Typography.Text>
         </div>
         <Space wrap>
-          <Link to="/kudu" className="ant-btn ant-btn-default"><DatabaseOutlined />Kudu 工作台</Link>
+          <Link to="/clusters" className="ant-btn ant-btn-default"><DatabaseOutlined />集群管理</Link>
           <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
           {canManage && <Button icon={<KeyOutlined />} onClick={() => setCredentialsOpen(true)}>SSH 凭据</Button>}
           {canManage && <Button icon={<PlusOutlined />} onClick={openCreate}>手动添加 Worker</Button>}
@@ -171,11 +178,11 @@ export function WorkersPage() {
         type="info"
         showIcon
         message="自动部署前提"
-        description="推荐从主机管理选择主机一键安装：复用已保存的 SSH 凭据和指纹，主机管理安装的 Agent 本身不含 Kudu 运行时。目标 Linux 主机需要预装 Java 17+、curl 和 systemd，并能访问控制服务的 public-url；不会自动安装系统软件包。"
+        description="推荐从主机管理选择主机一键安装：复用已保存的 SSH 凭据和指纹，并按集群平台下载对应的 Worker JAR。目标 Linux 主机需要预装 Java 17 或 21、curl 和 systemd，并能访问控制服务的 public-url；不会自动安装系统软件包。"
       />
       <Card className="content-card" variant="borderless">
         <div className="list-toolbar">
-          <Input.Search allowClear placeholder="搜索 Worker 名称或主机名" value={search} onChange={(event) => setSearch(event.target.value)} style={{ maxWidth: 360 }} />
+          <Input.Search allowClear placeholder="搜索 Worker 名称、平台、能力或主机名" value={search} onChange={(event) => setSearch(event.target.value)} style={{ maxWidth: 360 }} />
           <Typography.Text type="secondary">共 {filtered.length} 个 Worker</Typography.Text>
         </div>
         <PageState loading={loading} error={error} empty={!loading && !error && filtered.length === 0} emptyDescription={search ? '没有匹配的 Worker' : '还没有 Worker，先添加并完成自动部署'} onRetry={load}>

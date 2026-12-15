@@ -18,7 +18,7 @@
 | 管理端 | React、TypeScript、Vite、Ant Design | 主机、凭据、文件、任务、审计与 Worker 管理界面 |
 | 控制服务 | Go、SQLite | 认证、API、SSH 安装、命令队列、任务与作业调度、审计 |
 | Agent（Linux / Windows 10+） | Go | 注册、心跳、文件命令、任务执行、结果上报 |
-| Kudu Worker | Java、Spring Boot | Kudu 集群与表操作 |
+| Hadoop Worker | Java、Spring Boot | Kudu / HDFS / Hive / HBase 数据源操作（按平台 profile 构建四份 JAR） |
 | 安装脚本 | Bash / PowerShell | 在目标机安装 Agent，配置 ACL 与 systemd 或计划任务 |
 
 管理端构建产物嵌入 Go 控制服务，生产环境通常只运行一个控制服务进程。开发环境可单独运行 Vite，并由 Vite 代理 `/api` 和安装脚本。
@@ -62,11 +62,9 @@ Agent 支持的命令类型：
 
 1. 控制服务保存 Worker 记录、Kudu 集群配置和作业。
 2. Worker 使用注册令牌完成首次注册，随后使用长期令牌心跳。
-3. Worker 长轮询作业队列，控制服务通过租约机制分配任务。
-4. Worker 执行 Kudu 操作并提交结果。
-5. 控制服务更新作业状态和错误信息。
-
-当前实际实现只包含 Kudu 操作。
+3. Worker 长轮询作业队列，控制服务按 operation 前缀与集群/Worker 平台匹配校验后通过租约机制分配任务。
+4. Worker 的 `JobRouter` 按前缀分派给 Kudu / HDFS / Hive / HBase Handler 执行并提交结果。
+5. 控制服务更新作业状态、资源锁与测试调度运行记录；Hive 密码在作业派发时解密下发，库中只保存密文。
 
 ## API 分组
 
@@ -79,8 +77,9 @@ Agent 支持的命令类型：
 | `/api/hosts/{id}/files` | 文件浏览、编辑、上传与下载 |
 | `/api/tasks`、`/api/runs`、`/api/audit` | 任务、执行记录与审计 |
 | `/api/agent/*` | Agent 注册、心跳、命令、结果与二进制下载 |
-| `/api/workers`、`/api/clusters`、`/api/jobs` | Worker、集群与作业管理 |
-| `/api/worker/*` | Worker 注册、心跳、作业与 JAR 下载 |
+| `/api/workers`、`/api/clusters`、`/api/jobs` | Worker、集群与作业管理（集群类型 kudu / hdfs / hive / hbase） |
+| `/api/test-schedules` | 通用测试调度（旧 `/api/kudu/test-schedules` 保持兼容） |
+| `/api/worker/*` | Worker 注册、心跳、作业与按平台 JAR 下载 |
 | `/install-agent.sh`、`/install-worker.sh` | 目标机安装脚本 |
 
 API 仍处于 0.x 阶段，路径和数据结构可能调整。
@@ -95,7 +94,8 @@ API 仍处于 0.x 阶段，路径和数据结构可能调整。
 - 文件命令与上传下载 artifact 元数据
 - 变更任务与执行记录
 - 审计日志
-- Worker、Kudu 集群与作业
+- Worker（含 platform 字段）、集群配置（Kudu / HDFS / Hive / HBase）与作业
+- 通用测试调度与运行记录（`test_schedules` / `test_schedule_runs`，旧 Kudu 调度表启动时幂等迁移）
 
 Agent 和 Worker 在目标机本地保存状态文件和待上报结果。普通重启后可使用已保存的长期令牌恢复通信。
 

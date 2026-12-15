@@ -64,6 +64,9 @@ public class ControlPlaneClient {
         body.put("hostname", info.hostname());
         body.put("os", info.os());
         body.put("arch", info.arch());
+        if (info.platform() != null && !info.platform().isBlank()) {
+            body.put("platform", info.platform());
+        }
         Response response = send("POST", "/api/worker/enroll", null, body);
         requireStatus(response, "enroll", 200);
         EnrollmentResponse enrollment = readBody(response, EnrollmentResponse.class, "enroll");

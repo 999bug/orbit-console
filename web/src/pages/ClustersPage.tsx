@@ -1,27 +1,42 @@
 import {
+  ApiOutlined,
   ClusterOutlined,
-  DatabaseOutlined,
   DeleteOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
-  ApiOutlined,
 } from '@ant-design/icons';
-import { Alert, App, Button, Card, Input, Space, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Input, Select, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { ClusterFormModal } from '@/components/ClusterFormModal';
 import { PageState } from '@/components/PageState';
 import { api, waitForJob } from '@/lib/api';
+import { CLUSTER_TYPES, CLUSTER_TYPE_LABELS, clusterSummary, platformLabel } from '@/lib/datasource';
 import { formatDateTime } from '@/lib/format';
-import type { Cluster, ClusterInput, KuduProbeResult } from '@/types';
+import type { Cluster, ClusterInput, ClusterType } from '@/types';
 
 interface ProbeState {
   clusterId: number;
   clusterName: string;
-  result?: KuduProbeResult;
+  type: ClusterType;
+  detail?: string;
   error?: string;
+}
+
+function probeDetail(type: ClusterType, result: Record<string, unknown>): string {
+  if (type === 'kudu') {
+    const count = result.tableCount ?? result.table_count;
+    const elapsed = result.elapsedMs ?? result.elapsed_ms;
+    return `${count ?? '—'} 张表 · ${elapsed ?? '—'} ms`;
+  }
+  if (type === 'hdfs') {
+    return `${result.fs_default_fs ?? 'HDFS'} 可访问 · ${result.elapsed_ms ?? '—'} ms`;
+  }
+  if (type === 'hive') {
+    return `版本 ${result.version || '未知'} · ${result.database_count ?? '—'} 个库 · ${result.elapsed_ms ?? '—'} ms`;
+  }
+  return `版本 ${result.version || '未知'} · ${result.namespace_count ?? '—'} 个 Namespace · ${result.elapsed_ms ?? '—'} ms`;
 }
 
 export function ClustersPage() {
@@ -30,6 +45,7 @@ export function ClustersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | ClusterType>('all');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Cluster>();
   const [testingId, setTestingId] = useState<number>();
@@ -39,7 +55,7 @@ export function ClustersPage() {
     const controller = new AbortController();
     setLoading(true);
     setError(undefined);
-    api.clusters('kudu', controller.signal)
+    api.clusters(undefined, controller.signal)
       .then(setClusters)
       .catch((reason: unknown) => {
         if (!(reason instanceof DOMException && reason.name === 'AbortError')) {
@@ -56,17 +72,18 @@ export function ClustersPage() {
 
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase();
-    const kuduClusters = clusters.filter((cluster) => cluster.type === 'kudu');
-    if (!keyword) return kuduClusters;
-    return kuduClusters.filter((cluster) =>
-      [cluster.name, cluster.type, cluster.config.masters, cluster.config.kerberos_principal].some((value) => value?.toLowerCase().includes(keyword)),
-    );
-  }, [clusters, search]);
+    return clusters.filter((cluster) => {
+      if (typeFilter !== 'all' && cluster.type !== typeFilter) return false;
+      if (!keyword) return true;
+      return [cluster.name, cluster.type, CLUSTER_TYPE_LABELS[cluster.type], cluster.config.platform, clusterSummary(cluster),
+        cluster.config.kerberos_principal].some((value) => String(value ?? '').toLowerCase().includes(keyword));
+    });
+  }, [clusters, search, typeFilter]);
 
   const save = async (input: ClusterInput) => {
     if (editing) await api.updateCluster(editing.id, input);
     else await api.createCluster(input);
-    message.success(editing ? '集群配置已更新' : 'Kudu 集群已添加');
+    message.success(editing ? '集群配置已更新' : `${CLUSTER_TYPE_LABELS[input.type]} 集群已添加`);
     setFormOpen(false);
     setEditing(undefined);
     setProbe(undefined);
@@ -78,13 +95,13 @@ export function ClustersPage() {
     setProbe(undefined);
     try {
       const job = await api.testCluster(cluster.id);
-      const result = await waitForJob<KuduProbeResult>(job);
-      setProbe({ clusterId: cluster.id, clusterName: cluster.name, result });
-      if (result.ok) message.success(`连接成功，发现 ${result.tableCount} 张表`);
-      else message.error(result.error || '连接失败');
+      const result = await waitForJob<Record<string, unknown>>(job);
+      const detail = probeDetail(cluster.type, result ?? {});
+      setProbe({ clusterId: cluster.id, clusterName: cluster.name, type: cluster.type, detail });
+      message.success(`连接成功：${detail}`);
     } catch (reason) {
       const text = reason instanceof Error ? reason.message : '连接测试失败';
-      setProbe({ clusterId: cluster.id, clusterName: cluster.name, error: text });
+      setProbe({ clusterId: cluster.id, clusterName: cluster.name, type: cluster.type, error: text });
       message.error(text);
     } finally {
       setTestingId(undefined);
@@ -94,7 +111,7 @@ export function ClustersPage() {
   const remove = (cluster: Cluster) => {
     modal.confirm({
       title: `删除集群「${cluster.name}」？`,
-      content: '只删除控制平面中的连接配置，不会删除 Kudu 上的表或数据。此操作无法撤销。',
+      content: `只删除控制平面中的 ${CLUSTER_TYPE_LABELS[cluster.type]} 连接配置，不会删除集群上的数据。此操作无法撤销。`,
       okText: '删除配置',
       okButtonProps: { danger: true },
       onOk: async () => {
@@ -115,23 +132,33 @@ export function ClustersPage() {
     {
       title: '集群',
       key: 'name',
-      width: 220,
+      width: 230,
       render: (_, cluster) => (
         <div className="table-primary">
           <span><ClusterOutlined /> {cluster.name}</span>
-          <span className="table-secondary mono">ID #{cluster.id} · {cluster.type}</span>
+          <span className="table-secondary mono">ID #{cluster.id} · {CLUSTER_TYPE_LABELS[cluster.type]}</span>
         </div>
       ),
     },
     {
-      title: 'Master RPC 地址',
-      key: 'masters',
-      render: (_, cluster) => <Typography.Text className="mono path-text">{cluster.config.masters}</Typography.Text>,
+      title: '连接信息',
+      key: 'summary',
+      render: (_, cluster) => (
+        <Typography.Text className="mono path-text">{clusterSummary(cluster)}</Typography.Text>
+      ),
+    },
+    {
+      title: '平台',
+      key: 'platform',
+      width: 130,
+      render: (_, cluster) => cluster.type === 'kudu'
+        ? <Tag color="purple">Kudu</Tag>
+        : <Tag color="geekblue">{platformLabel(String(cluster.config.platform ?? ''))}</Tag>,
     },
     {
       title: '认证方式',
       key: 'auth',
-      width: 120,
+      width: 110,
       render: (_, cluster) => cluster.config.kerberos_enabled
         ? <Tag color="gold">Kerberos</Tag>
         : <Tag color="default">无认证</Tag>,
@@ -139,24 +166,25 @@ export function ClustersPage() {
     {
       title: '状态',
       key: 'enabled',
-      width: 100,
+      width: 90,
       render: (_, cluster) => <Tag color={cluster.enabled ? 'success' : 'default'}>{cluster.enabled ? '已启用' : '已停用'}</Tag>,
     },
     {
       title: '更新时间',
       dataIndex: 'updated_at',
-      width: 180,
+      width: 175,
       render: (value: string) => <span className="mono">{formatDateTime(value)}</span>,
     },
     {
       title: '操作',
       key: 'actions',
-      width: 260,
+      width: 250,
       fixed: 'right',
       render: (_, cluster) => (
         <Space size={0} wrap>
-          <Button type="link" size="small" icon={<ApiOutlined />} loading={testingId === cluster.id} disabled={testingId !== undefined || !cluster.enabled} onClick={() => void test(cluster)}>测试连接</Button>
-          <Button type="link" size="small" icon={<EditOutlined />} disabled={cluster.type !== 'kudu'} onClick={() => { setEditing(cluster); setFormOpen(true); }}>编辑</Button>
+          <Button type="link" size="small" icon={<ApiOutlined />} loading={testingId === cluster.id}
+            disabled={testingId !== undefined || !cluster.enabled} onClick={() => void test(cluster)}>测试连接</Button>
+          <Button type="link" size="small" icon={<EditOutlined />} onClick={() => { setEditing(cluster); setFormOpen(true); }}>编辑</Button>
           <Button type="link" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(cluster)}>删除</Button>
         </Space>
       ),
@@ -167,11 +195,10 @@ export function ClustersPage() {
     <div>
       <div className="page-header">
         <div>
-          <Typography.Title level={2} className="page-header__title">Kudu 集群</Typography.Title>
-          <Typography.Text type="secondary">管理 Kudu 连接配置，所有数据操作通过受控 Worker 执行</Typography.Text>
+          <Typography.Title level={2} className="page-header__title">集群管理</Typography.Title>
+          <Typography.Text type="secondary">统一管理 Kudu、HDFS、Hive、HBase 连接配置，所有数据操作通过平台匹配的 Worker 执行</Typography.Text>
         </div>
         <Space wrap>
-          <Link to="/kudu" className="ant-btn ant-btn-default"><DatabaseOutlined />Kudu 工作台</Link>
           <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(undefined); setFormOpen(true); }}>添加集群</Button>
         </Space>
@@ -179,31 +206,40 @@ export function ClustersPage() {
       {probe && (
         <Alert
           className="section-gap-small"
-          type={probe.error || probe.result?.ok === false ? 'error' : 'success'}
+          type={probe.error ? 'error' : 'success'}
           showIcon
-          message={`${probe.clusterName}：${probe.error || (probe.result?.ok ? '连接成功' : '连接失败')}`}
-          description={probe.error || (probe.result?.ok ? `${probe.result.tableCount} 张表 · ${probe.result.elapsedMs} ms` : probe.result?.error || '无法连接 Kudu Master')}
+          message={`${probe.clusterName}（${CLUSTER_TYPE_LABELS[probe.type]}）：${probe.error ? '连接失败' : '连接成功'}`}
+          description={probe.error || probe.detail}
           closable
           onClose={() => setProbe(undefined)}
         />
       )}
       <Card className="content-card" variant="borderless">
         <div className="list-toolbar">
-          <Input.Search allowClear placeholder="搜索集群名称、类型或 master 地址" value={search} onChange={(event) => setSearch(event.target.value)} style={{ maxWidth: 420 }} />
+          <Space wrap>
+            <Input.Search allowClear placeholder="搜索集群名称、连接信息或平台" value={search}
+              onChange={(event) => setSearch(event.target.value)} style={{ width: 320 }} />
+            <Select
+              value={typeFilter}
+              onChange={setTypeFilter}
+              style={{ width: 150 }}
+              options={[{ value: 'all', label: '全部类型' }, ...CLUSTER_TYPES.map((type) => ({ value: type, label: CLUSTER_TYPE_LABELS[type] }))]}
+            />
+          </Space>
           <Typography.Text type="secondary">共 {filtered.length} 个集群</Typography.Text>
         </div>
         <PageState
           loading={loading}
           error={error}
           empty={!loading && !error && filtered.length === 0}
-          emptyDescription={search ? '没有匹配的 Kudu 集群' : '还没有 Kudu 集群，请先添加 master 地址'}
+          emptyDescription={search || typeFilter !== 'all' ? '没有匹配的集群' : '还没有数据源集群，请先添加连接配置'}
           onRetry={load}
         >
           <Table<Cluster>
             rowKey="id"
             columns={columns}
             dataSource={filtered}
-            scroll={{ x: 1170 }}
+            scroll={{ x: 1180 }}
             pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (total) => `共 ${total} 个集群` }}
             locale={{ emptyText: '暂无集群' }}
           />

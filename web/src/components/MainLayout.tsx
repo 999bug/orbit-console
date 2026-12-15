@@ -1,17 +1,19 @@
 import {
+  AppstoreOutlined,
   AuditOutlined,
   CloudServerOutlined,
   ClusterOutlined,
+  CodeOutlined,
   DashboardOutlined,
   DatabaseOutlined,
-  DiffOutlined,
-  CodeOutlined,
   ExperimentOutlined,
+  FolderOutlined,
   HistoryOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   ScheduleOutlined,
+  TableOutlined,
   UnorderedListOutlined,
   UserOutlined,
 } from '@ant-design/icons';
@@ -25,37 +27,60 @@ const { Header, Sider, Content, Footer } = Layout;
 
 const navigation = [
   { key: '/dashboard', icon: <DashboardOutlined />, label: '仪表盘' },
-  { key: '/hosts', icon: <CloudServerOutlined />, label: '主机管理' },
-  { key: '/clusters', icon: <ClusterOutlined />, label: 'Kudu 集群' },
-  { key: '/workers', icon: <CodeOutlined />, label: 'Kudu Worker' },
-  { key: '/kudu/compare', icon: <DiffOutlined />, label: '表比对' },
-  { key: '/kudu/jobs', icon: <UnorderedListOutlined />, label: '任务中心' },
-  { key: '/kudu/test-ops', icon: <ExperimentOutlined />, label: '测试调度' },
   { key: '/kudu', icon: <DatabaseOutlined />, label: 'Kudu 工作台' },
+  { key: '/hdfs', icon: <FolderOutlined />, label: 'HDFS 文件' },
+  { key: '/hive', icon: <TableOutlined />, label: 'Hive 库表' },
+  { key: '/hbase', icon: <AppstoreOutlined />, label: 'HBase 表' },
+  { key: '/clusters', icon: <ClusterOutlined />, label: '集群管理' },
+  { key: '/workers', icon: <CodeOutlined />, label: 'Worker 管理' },
+  { key: '/test-schedules', icon: <ExperimentOutlined />, label: '测试调度' },
+  { key: '/jobs', icon: <UnorderedListOutlined />, label: '任务中心' },
+  { key: '/hosts', icon: <CloudServerOutlined />, label: '主机管理' },
   { key: '/tasks', icon: <ScheduleOutlined />, label: '变更任务' },
   { key: '/runs', icon: <HistoryOutlined />, label: '执行记录' },
   { key: '/audit', icon: <AuditOutlined />, label: '审计日志' },
 ];
 
 const navigationSections = [
-  { label: '工作空间', keys: ['/dashboard', '/hosts'] },
-  { label: 'Kudu 操作', keys: ['/kudu', '/kudu/compare', '/kudu/jobs', '/kudu/test-ops'] },
-  { label: 'Kudu 管理', keys: ['/clusters', '/workers'] },
-  { label: '变更与审计', keys: ['/tasks', '/runs', '/audit'] },
+  { label: '概览', keys: ['/dashboard'] },
+  { label: '数据源工作台', keys: ['/kudu', '/hdfs', '/hive', '/hbase'] },
+  { label: '集群与节点', keys: ['/clusters', '/workers'] },
+  { label: '测试与任务', keys: ['/test-schedules', '/jobs'] },
+  { label: '主机与变更', keys: ['/hosts', '/tasks', '/runs'] },
+  { label: '系统', keys: ['/audit'] },
 ];
 
 const titles: Record<string, string> = {
   '/dashboard': '仪表盘',
-  '/hosts': '主机管理',
-  '/clusters': 'Kudu 集群',
-  '/workers': 'Kudu Worker',
-  '/kudu/compare': '表比对',
-  '/kudu/jobs': '任务中心',
-  '/kudu/test-ops': '测试调度',
   '/kudu': 'Kudu 工作台',
+  '/hdfs': 'HDFS 文件',
+  '/hive': 'Hive 库表',
+  '/hbase': 'HBase 表',
+  '/kudu/compare': '表比对',
+  '/clusters': '集群管理',
+  '/workers': 'Worker 管理',
+  '/test-schedules': '测试调度',
+  '/jobs': '任务中心',
+  '/hosts': '主机管理',
   '/tasks': '变更任务',
   '/runs': '执行记录',
   '/audit': '审计日志',
+};
+
+const sectionLabels: Record<string, string> = {
+  '/dashboard': '概览',
+  '/kudu': '数据源工作台',
+  '/hdfs': '数据源工作台',
+  '/hive': '数据源工作台',
+  '/hbase': '数据源工作台',
+  '/clusters': '集群与节点',
+  '/workers': '集群与节点',
+  '/test-schedules': '测试与任务',
+  '/jobs': '测试与任务',
+  '/hosts': '主机与变更',
+  '/tasks': '主机与变更',
+  '/runs': '主机与变更',
+  '/audit': '系统',
 };
 
 export function MainLayout() {
@@ -71,11 +96,7 @@ export function MainLayout() {
   const title = rootPath === '/hosts' && location.pathname.includes('/hosts/')
     ? '主机详情'
     : titles[location.pathname] ?? titles[rootPath] ?? '控制台';
-  const kicker = rootPath === '/kudu'
-    ? `Kudu 操作 / ${title}`
-    : rootPath === '/clusters' || rootPath === '/workers'
-      ? `Kudu 管理 / ${title}`
-      : `控制台 / ${rootPath === '/hosts' ? '主机' : title}`;
+  const kicker = `${sectionLabels[activeNavigationKey] ?? sectionLabels[rootPath] ?? '控制台'} / ${title}`;
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -108,7 +129,7 @@ export function MainLayout() {
           {!collapsed && (
             <span className="brand__text">
               <strong>Orbit Console</strong>
-              <small>FILE CHANGE CONTROL</small>
+              <small>DATA PLATFORM CONTROL</small>
             </span>
           )}
         </NavLink>
@@ -171,7 +192,7 @@ export function MainLayout() {
         <Content className="app-content">
           <Outlet />
         </Content>
-        <Footer className="app-footer">Orbit Console · 文件与大数据平台统一控制</Footer>
+        <Footer className="app-footer">Orbit Console · 主机与大数据平台统一控制台</Footer>
       </Layout>
       {loggingOut && <div className="logout-mask" role="status">正在退出…</div>}
     </Layout>

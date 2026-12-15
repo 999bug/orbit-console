@@ -541,7 +541,8 @@ func TestKuduCompareRunUsesTargetClusterAndRedactsBrowserView(t *testing.T) {
 	}
 	var hive shared.Cluster
 	requestJSON(t, fixture.admin, http.MethodPost, fixture.base+"/api/clusters", map[string]any{
-		"name": "not-kudu", "type": "hive", "enabled": true, "config": map[string]any{},
+		"name": "not-kudu", "type": "hive", "enabled": true,
+		"config": map[string]any{"platform": "apache", "address": "127.0.0.1", "port": 10000},
 	}, &hive, nil)
 	payload["target_cluster_id"] = hive.ID
 	_, status, body = postProtocolJob(t, fixture, "kudu.compare.run", payload, "")

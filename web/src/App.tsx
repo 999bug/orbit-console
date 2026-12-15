@@ -11,8 +11,11 @@ import { LoginPage } from '@/pages/LoginPage';
 import { ClustersPage } from '@/pages/ClustersPage';
 import { KuduPage } from '@/pages/KuduPage';
 import { KuduComparePage } from '@/pages/KuduComparePage';
-import { KuduJobsPage } from '@/pages/KuduJobsPage';
-import { KuduTestOpsPage } from '@/pages/KuduTestOpsPage';
+import { HdfsPage } from '@/pages/HdfsPage';
+import { HivePage } from '@/pages/HivePage';
+import { HBasePage } from '@/pages/HBasePage';
+import { TestOpsPage } from '@/pages/TestOpsPage';
+import { JobsPage } from '@/pages/JobsPage';
 import { WorkersPage } from '@/pages/WorkersPage';
 
 function RequireAuth() {
@@ -40,8 +43,13 @@ export function AppRoutes() {
           <Route path="/workers" element={<WorkersPage />} />
           <Route path="/kudu" element={<KuduPage />} />
           <Route path="/kudu/compare" element={<KuduComparePage />} />
-          <Route path="/kudu/jobs" element={<KuduJobsPage />} />
-          <Route path="/kudu/test-ops" element={<KuduTestOpsPage />} />
+          <Route path="/kudu/jobs" element={<Navigate to="/jobs" replace />} />
+          <Route path="/kudu/test-ops" element={<Navigate to="/test-schedules?type=kudu" replace />} />
+          <Route path="/hdfs" element={<HdfsPage />} />
+          <Route path="/hive" element={<HivePage />} />
+          <Route path="/hbase" element={<HBasePage />} />
+          <Route path="/test-schedules" element={<TestOpsPage />} />
+          <Route path="/jobs" element={<JobsPage />} />
           <Route path="/tasks" element={<TasksPage />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/audit" element={<AuditPage />} />

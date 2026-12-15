@@ -2,6 +2,7 @@ import { CheckCircleTwoTone, SafetyCertificateOutlined, ThunderboltOutlined } fr
 import { Alert, App, Button, Checkbox, Descriptions, Form, Input, Modal, Select, Space, Tag, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { PLATFORM_OPTIONS, platformLabel } from '@/lib/datasource';
 import type { ProvisionInput, SSHCredential, SSHConnection, SSHTestResult, Worker } from '@/types';
 
 interface WorkerDeployModalProps {
@@ -12,6 +13,7 @@ interface WorkerDeployModalProps {
 
 interface WorkerDeployValues extends SSHConnection {
   name: string;
+  platform: string;
   sudo_password: string;
   install_root: string;
 }
@@ -33,6 +35,7 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
   const selectedCredentialId = typeof selectedCredentialValue === 'number' ? selectedCredentialValue : undefined;
   const targetWorker = worker ?? createdWorker;
   const installRoot = Form.useWatch('install_root', form) || '/opt/orbit-console';
+  const platform = Form.useWatch('platform', form) || worker?.platform || 'apache';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -124,7 +127,11 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
     try {
       let target = targetWorker;
       if (!target) {
-        target = await api.createWorker({ name: values.name.trim(), capabilities: ['kudu'] });
+        target = await api.createWorker({
+          name: values.name.trim(),
+          platform: values.platform,
+          capabilities: ['kudu', 'hdfs', 'hive', 'hbase'],
+        });
         setCreatedWorker(target);
       }
       const input: ProvisionInput = {
@@ -132,6 +139,7 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
         fingerprint,
         sudo_password: selectedCredentialId ? '' : values.sudo_password ?? '',
         install_root: values.install_root.trim(),
+        platform: values.platform,
         changes_confirmed: true,
       };
       const result = await api.provisionWorker(target.id, input);
@@ -165,7 +173,7 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
 
   return (
     <Modal
-      title={worker ? `部署 / 重新部署 · ${worker.name}` : '添加并部署 Kudu Worker'}
+      title={worker ? `部署 / 重新部署 · ${worker.name}` : '添加并部署 Worker'}
       open
       onCancel={requestClose}
       closable={!provisioning}
@@ -180,6 +188,7 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
         layout="vertical"
         initialValues={{
           name: worker?.name ?? '',
+          platform: worker?.platform || 'apache',
           credential_id: 'manual',
           address: worker?.hostname ?? '',
           port: 22,
@@ -195,9 +204,15 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
           <Form.Item name="name" label="Worker 名称" rules={[{ required: true, message: '请输入 Worker 名称' }, { max: 100 }]}>
             <Input placeholder="kudu-worker-01" disabled={Boolean(targetWorker)} />
           </Form.Item>
+          <Form.Item name="platform" label="平台 JAR" rules={[{ required: true, message: '请选择平台' }]}
+            extra="控制面会下发对应平台的 Worker JAR；部署后 Worker 以该平台注册。">
+            <Select options={PLATFORM_OPTIONS.map((item) => ({ value: item.value, label: item.label }))} />
+          </Form.Item>
           <Form.Item label="能力">
-            <Tag color="blue">kudu</Tag>
-            <Typography.Text type="secondary" className="section-gap-small">当前 Java Worker 仅支持 Kudu</Typography.Text>
+            <Space size={[4, 4]} wrap>
+              {['kudu', 'hdfs', 'hive', 'hbase'].map((capability) => <Tag key={capability} color="blue">{capability}</Tag>)}
+            </Space>
+            <Typography.Text type="secondary" className="section-gap-small">HDFS / Hive / HBase 操作要求集群平台与 Worker 平台一致。</Typography.Text>
           </Form.Item>
         </div>
         <Form.Item name="credential_id" label="认证方式" extra="选择已保存凭据时无需再次输入密码，也可切换为手动输入。">
@@ -251,10 +266,10 @@ export function WorkerDeployModal({ worker, onClose, onDeployed }: WorkerDeployM
           type="info"
           showIcon
           message="目标主机要求"
-          description="需要 Linux、systemd、curl 和 Java 17 或更高版本。安装器不会自动安装系统软件包；控制服务的 public-url 必须能从目标主机访问。"
+          description="需要 Linux、systemd、curl 和 Java 17 或 21（Java 24+ 不支持 Kudu 客户端）。安装器不会自动安装系统软件包；控制服务的 public-url 必须能从目标主机访问。"
         />
         {provisioning && (
-          <Alert className="section-gap" type="info" showIcon message="正在安装 Worker 并等待注册" description="控制服务会下载 JAR、配置 systemd 服务，并在 Worker 成功注册后返回结果。大型 JAR 首次下载可能需要数分钟。" />
+          <Alert className="section-gap" type="info" showIcon message="正在安装 Worker 并等待注册" description={`控制服务会下载 ${platformLabel(platform)} 平台 JAR、配置 systemd 服务，并在 Worker 成功注册后返回结果。大型 JAR 首次下载可能需要数分钟。`} />
         )}
         {testResult && (
           <Alert

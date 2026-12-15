@@ -10,12 +10,14 @@ type WorkerInfo struct {
 	Hostname string `json:"hostname"`
 	OS       string `json:"os"`
 	Arch     string `json:"arch"`
+	Platform string `json:"platform,omitempty"`
 }
 
 type Worker struct {
 	ID              int64     `json:"id"`
 	Name            string    `json:"name"`
 	HostID          int64     `json:"host_id,omitempty"`
+	Platform        string    `json:"platform,omitempty"`
 	InstallState    string    `json:"install_state,omitempty"`
 	InstallError    string    `json:"install_error,omitempty"`
 	Capabilities    []string  `json:"capabilities"`

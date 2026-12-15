@@ -2,10 +2,10 @@ import { DatabaseOutlined, DiffOutlined, ExperimentOutlined, UnorderedListOutlin
 import { NavLink } from 'react-router-dom';
 
 const items = [
-  { to: '/kudu', label: '工作台', icon: <DatabaseOutlined /> },
+  { to: '/kudu', label: '工作台', icon: <DatabaseOutlined />, end: true },
   { to: '/kudu/compare', label: '表比对', icon: <DiffOutlined /> },
-  { to: '/kudu/jobs', label: '任务中心', icon: <UnorderedListOutlined /> },
-  { to: '/kudu/test-ops', label: '测试调度', icon: <ExperimentOutlined /> },
+  { to: '/test-schedules?type=kudu', label: '测试调度', icon: <ExperimentOutlined />, end: true },
+  { to: '/jobs', label: '任务中心', icon: <UnorderedListOutlined /> },
 ];
 
 export function KuduSectionNav() {
@@ -15,7 +15,7 @@ export function KuduSectionNav() {
         <NavLink
           key={item.to}
           to={item.to}
-          end={item.to === '/kudu'}
+          end={item.end}
           className={({ isActive }) => `kudu-section-nav__item${isActive ? ' is-active' : ''}`}
         >
           {item.icon}

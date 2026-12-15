@@ -2,7 +2,9 @@ package com.orbit.hadoop.worker;
 
 import com.orbit.hadoop.config.WorkerProperties;
 import com.orbit.hadoop.job.JobProgress;
-import com.orbit.hadoop.job.KuduJobHandler;
+import com.orbit.hadoop.job.JobHandler;
+import com.orbit.hadoop.config.ProfileConfig;
+import com.orbit.hadoop.platform.PlatformProfile;
 import com.orbit.hadoop.model.EnrollmentResponse;
 import com.orbit.hadoop.model.JobResult;
 import com.orbit.hadoop.model.WorkerError;
@@ -42,7 +44,7 @@ public class WorkerProcess {
 
     private final WorkerProperties properties;
     private final ControlPlaneClient client;
-    private final KuduJobHandler handler;
+    private final JobHandler handler;
     private final WorkerCredentialStore credentialStore;
     private final Clock clock;
     private final Waiter waiter;
@@ -51,7 +53,7 @@ public class WorkerProcess {
     private final CountDownLatch stopLatch = new CountDownLatch(1);
 
     @Autowired
-    public WorkerProcess(WorkerProperties properties, ControlPlaneClient client, KuduJobHandler handler,
+    public WorkerProcess(WorkerProperties properties, ControlPlaneClient client, JobHandler handler,
                          WorkerCredentialStore credentialStore) {
         this.properties = properties;
         this.client = client;
@@ -66,7 +68,7 @@ public class WorkerProcess {
         return !stopLatch.await(duration.toNanos(), java.util.concurrent.TimeUnit.NANOSECONDS);
     }
 
-    WorkerProcess(WorkerProperties properties, ControlPlaneClient client, KuduJobHandler handler,
+    WorkerProcess(WorkerProperties properties, ControlPlaneClient client, JobHandler handler,
                   WorkerCredentialStore credentialStore, Clock clock, Waiter waiter) {
         this.properties = properties;
         this.client = client;
@@ -77,7 +79,7 @@ public class WorkerProcess {
         this.progressScheduler = newProgressScheduler();
     }
 
-    WorkerProcess(WorkerProperties properties, ControlPlaneClient client, KuduJobHandler handler,
+    WorkerProcess(WorkerProperties properties, ControlPlaneClient client, JobHandler handler,
                   WorkerCredentialStore credentialStore, Clock clock, Waiter waiter,
                   ScheduledExecutorService progressScheduler) {
         this.properties = properties;
@@ -99,7 +101,7 @@ public class WorkerProcess {
 
     public void run() {
         Settings settings = validateSettings();
-        WorkerInfo info = WorkerInfo.detect(settings.version());
+        WorkerInfo info = WorkerInfo.detect(settings.version(), settings.platform());
         String workerToken = resumeOrEnroll(settings, info);
         log.info("worker ready: name={}", settings.name());
 
@@ -321,18 +323,21 @@ public class WorkerProcess {
         if (name.length() > 100) {
             throw new IllegalStateException("ORBIT_WORKER_NAME must not exceed 100 characters");
         }
+        Set<String> allowedCapabilities = Set.of("kudu", "hdfs", "hive", "hbase");
         Set<String> capabilities = new LinkedHashSet<>();
         for (String capability : properties.getCapabilities() == null ? List.<String>of() : properties.getCapabilities()) {
-            if (capability == null || !"kudu".equalsIgnoreCase(capability.trim())) {
-                throw new IllegalStateException("this worker only supports the kudu capability");
+            String normalized = capability == null ? "" : capability.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!allowedCapabilities.contains(normalized)) {
+                throw new IllegalStateException("unsupported worker capability: " + capability);
             }
-            capabilities.add("kudu");
+            capabilities.add(normalized);
         }
         if (capabilities.isEmpty()) {
-            throw new IllegalStateException("ORBIT_WORKER_CAPABILITIES must include kudu");
+            throw new IllegalStateException("ORBIT_WORKER_CAPABILITIES must include at least one data source capability");
         }
+        String platform = resolvePlatform(properties.getPlatform());
         return new Settings(properties.getServer(), properties.getEnrollmentToken().trim(), name, new ArrayList<>(capabilities),
-                properties.getVersion(), properties.getPollInterval());
+                properties.getVersion(), properties.getPollInterval(), platform);
     }
 
     @PreDestroy
@@ -342,8 +347,19 @@ public class WorkerProcess {
         progressScheduler.shutdownNow();
     }
 
+    private static String resolvePlatform(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return ProfileConfig.profileType();
+        }
+        PlatformProfile profile = PlatformProfile.fromNullable(raw);
+        if (profile == null) {
+            throw new IllegalStateException("unsupported worker platform: " + raw);
+        }
+        return profile.id();
+    }
+
     private record Settings(String server, String enrollmentToken, String name, List<String> capabilities, String version,
-                            Duration pollInterval) {
+                            Duration pollInterval, String platform) {
     }
 
     @FunctionalInterface

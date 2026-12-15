@@ -28,3 +28,9 @@
 - 仪表盘在线、待注册、离线数量与主机列表使用同一状态计算逻辑；今日运行按服务端本地日历日统计。
 - SQLite 的 julianday 不能直接解析当前 UTC RFC3339 格式，因此今日统计使用固定宽度 UTC 时间字符串边界，避免午夜边界和滚动 24 小时误差。
 - SSH 主机指纹改用无填充 Base64，与 ssh-keygen 的 SHA256 指纹格式保持一致。
+
+- 多数据源 Worker 用 `JobRouter` 统一分派，Spring 中存在多个 `JobHandler` Bean，需给 `JobRouter` 加 `@Primary`，否则 WorkerProcess 构造注入失败；已用打包 JAR 启动冒烟验证。
+- Spring Boot 父 POM 的资源过滤默认使用 `@...@` 分隔符，`profile.properties` 使用 `profile.type=@profile.type@`；`application.yml` 中的 `${...}` 占位符保留给 Spring 解析。
+- Java `String.trim()` 会剥掉 U+0000–U+0020 控制字符，路径校验必须在 trim 之前检查控制字符，否则 `"/a\u0001"` 会被误当作合法路径。
+- 前端工作台同一时刻只允许一个运行中作业，Hive 表详情需串行加载 describe/query/partitions，不能用 `Promise.all` 并发触发多个 Worker 作业。
+- Hive HA 的 `zk_quorum` 可留空由 `config_path` 中的 hive-site.xml / hiveclient.properties 补齐；通用测试调度与配置校验需允许该组合，且 FI 默认 ZK 端口 24002、其他平台 2181。

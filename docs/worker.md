@@ -1,6 +1,8 @@
-# Kudu Worker
+# Hadoop Worker（Kudu / HDFS / Hive / HBase）
 
-Orbit Console 提供可选的 Java Worker，用于执行 Kudu 集群与表操作。当前 Worker 仅实现 `kudu` 能力；协议中保留的其他 capability 不代表已有对应实现。
+Orbit Console 提供可选的 Java Worker，用于执行 Kudu、HDFS、Hive、HBase 的集群连接测试、CRUD 与定时测试动作。一份源码按 Maven profile 构建四份平台 JAR（`apache`、`cdh6`、`cdp7`、`fi6.5.1`），Worker 启动时读取 `profile.properties` 并在注册/心跳中上报 `platform`；控制面只把 `hdfs` / `hive` / `hbase` 作业派发给平台与集群一致的 Worker。
+
+通用数据源配置字段、操作矩阵、范围限制与定时测试调度见 [数据源与 CRUD](data-sources.md)；平台差异与验收说明见 [平台兼容](hive-platforms.md)。
 
 - [构建 Worker](#构建-worker)
 - [部署 Worker](#部署-worker)
@@ -19,15 +21,23 @@ Orbit Console 提供可选的 Java Worker，用于执行 Kudu 集群与表操作
 make build-worker
 ```
 
-生成的 JAR 默认复制到：
+默认依次打包四个 profile，生成：
 
 ```text
-bin/hadoop-worker.jar
+bin/hadoop-worker-apache.jar
+bin/hadoop-worker-cdh6.jar
+bin/hadoop-worker-cdp7.jar
+bin/hadoop-worker-fi6.5.1.jar
+bin/hadoop-worker.jar             # apache 构建副本（兼容）
 ```
 
-控制服务默认从 `<agent-bin-dir>/hadoop-worker.jar` 读取。如果 JAR 位于其他位置，使用 `-worker-jar` 或 `ORBITCONSOLE_WORKER_JAR` 指定。
+运行全部平台单元测试：`make test-worker`；单独测试/打包某个平台：`mvn -f workers/hadoop-worker/pom.xml test -P <profile>` 与 `mvn -f workers/hadoop-worker/pom.xml package -P <profile>`。
 
-JAR 不存在、不是普通文件或为空时，Worker 部署接口返回 `503`，不会通过 SSH 下发不完整安装任务。
+> 注意：四份 fat JAR 体积较大（实测约 apache/cdp7 215 MB、cdh6 196 MB、fi6.5.1 421 MB），发布包与 Docker 镜像体积会相应增加；部署前请确认 Worker 主机磁盘空间与下载带宽。
+
+控制服务默认从 `<agent-bin-dir>/hadoop-worker-<platform>.jar` 下载对应平台 JAR（Worker 记录上的 `platform` 由部署时选择，或由 Worker 注册时上报）。如果 JAR 位于其他位置，使用 `-worker-jar-dir` / `ORBITCONSOLE_WORKER_JAR_DIR` 指定目录，`-worker-jar` / `ORBITCONSOLE_WORKER_JAR` 仍可作为旧路径兼容回退。
+
+对应平台 JAR 不存在且回退 JAR 不可用时，Worker 部署接口返回 `503`，不会通过 SSH 下发不完整安装任务。
 
 ## 部署 Worker
 
@@ -40,15 +50,15 @@ JAR 不存在、不是普通文件或为空时，Worker 部署接口返回 `503`
 
 SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或其他系统软件包。
 
-主机的 Agent 安装包只包含基础 Agent，不含 Kudu 运行时；Kudu Worker 在“Kudu Worker”页面单独安装。
+主机的 Agent 安装包只包含基础 Agent，不含大数据运行时；Worker 在“Worker 管理”页面单独安装，部署时需选择目标集群对应的平台（`apache` / `cdh6` / `cdp7` / `fi6.5.1`）。
 
 安装脚本会从 `JAVA_HOME`、SSH 环境的 `PATH`、`/usr/lib/jvm`、`/usr/java`、`/opt` 和 `/usr/local/openjdk-*` 中查找可执行的 Java，并按该顺序选择第一个受支持的 Java 17 或 21 写入 Worker 的 systemd 服务。Java 24+ 已永久移除 Security Manager，Kudu 客户端调用 `Subject.getSubject` 会失败，因此会被跳过；如果只检测到不受支持的版本，安装会直接终止。该过程只检测版本，不会修改系统默认 Java 或 `update-alternatives` 配置。
 
 ### 从主机一键安装（推荐）
 
 1. 在“主机管理”中通过 SSH 安装 Agent。安装时会保存 SSH 凭据、地址、指纹和安装目录。
-2. 以管理员进入“Kudu Worker”，点击“从主机一键安装”。
-3. 选择一台显示“可一键安装”的 Linux 主机。Windows 主机、尚未保存 SSH 安装信息的主机不会开放选择。
+2. 以管理员进入“Worker 管理”，点击“从主机一键安装”。
+3. 选择 Worker 平台，再选择一台显示“可一键安装”的 Linux 主机。Windows 主机、尚未保存 SSH 安装信息的主机不会开放选择。
 4. 确认目标机变更后开始安装。控制服务复用已保存的 SSH 凭据和指纹，自动创建或复用与该主机关联的 Worker 记录，轮换注册令牌并执行安装脚本。
 
 安装请求提交后立即返回，SSH 安装和注册等待在后台执行，不阻塞页面。Worker 列表会显示“后台安装中”；成功后可正常使用，失败时显示“安装失败”并保留脱敏后的错误信息，可重试。
@@ -59,8 +69,8 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 
 适用于目标机未登记到“主机管理”的情况：
 
-1. 以管理员进入“Kudu Worker”。
-2. 点击“手动添加 Worker”。
+1. 以管理员进入“Worker 管理”。
+2. 点击“手动添加 Worker”，选择平台 JAR。
 3. 填写 Worker 名称、SSH 地址、端口和认证方式，或选择已保存凭据。
 4. 确认安装目录，默认 `/opt/orbit-console`。
 5. 点击“测试连接并获取指纹”，通过可信渠道核对 SHA256 指纹。
@@ -76,7 +86,7 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 
 - 创建独立的 `orbit-worker` 系统账号。
 - 安装 JAR 到 `<安装根目录>/lib/hadoop-worker.jar`，默认 `/opt/orbit-console/lib/hadoop-worker.jar`。
-- 创建 `/etc/orbit-console/worker-<Worker ID>.env`，权限为 `0600`。
+- 创建 `/etc/orbit-console/worker-<Worker ID>.env`，权限为 `0600`，包含 `ORBIT_WORKER_PLATFORM` 与 `ORBIT_WORKER_CAPABILITIES="kudu,hdfs,hive,hbase"`。
 - 创建状态目录 `/var/lib/orbit-console-worker/<Worker ID>/`，Worker 会在其中写入 `worker-state.json`。
 - 创建 `orbit-console-worker@.service` 模板。
 - 启动并启用 `orbit-console-worker@<Worker ID>.service`。
@@ -102,7 +112,9 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 
 ## 支持的操作
 
-当前 Kudu Worker 支持：
+HDFS / Hive / HBase 的完整操作矩阵、请求字段、范围限制与定时测试动作见 [数据源与 CRUD](data-sources.md)。
+
+Kudu 支持：
 
 - 集群连通性测试与状态查询
 - 表列表、表描述与表查询
@@ -128,7 +140,7 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 
 部署与配置注意事项：
 
-- Keytab 由管理员在 Worker 主机本地准备，控制面不保存 keytab 内容，也不会通过 SSH 下发 keytab。
+- Keytab 由管理员在 Worker 主机本地准备，控制面不保存 keytab 内容，也不会通过 SSH 下发 keytab。HDFS / Hive / HBase 的 keytab 与 krb5.conf 同样在 Worker 主机本地准备，需保证 `orbit-worker` 账号可读。
 - Worker 以 `orbit-worker` 账号运行，systemd 单元启用 `ProtectSystem=strict` 与 `ProtectHome=true`，不能读取 `/home`、`/root` 下的文件。建议在 Worker 主机创建单独目录并授权：
 
 ```bash
@@ -162,9 +174,13 @@ sudo install -o root -g orbit-worker -m 0640 /path/to/orbit.keytab /etc/orbit-co
 ## 验证
 
 ```bash
-# 控制面与 Worker 单元测试
+# 控制面单元测试
 go test ./...
-mvn -q -f workers/hadoop-worker/pom.xml test
+
+# Worker 四平台单元测试
+for profile in apache cdh6 cdp7 fi6.5.1; do
+  mvn -q -f workers/hadoop-worker/pom.xml test -P "$profile" || exit 1
+done
 
 # 前端类型检查
 cd web && npx tsc --noEmit

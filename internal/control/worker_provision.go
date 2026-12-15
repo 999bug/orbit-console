@@ -7,15 +7,49 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"orbit-console/internal/shared"
 )
+
+func normalizeWorkerPlatform(raw string) (string, error) {
+	platform := strings.ToLower(strings.TrimSpace(raw))
+	if platform == "" {
+		return "apache", nil
+	}
+	if !clusterPlatforms[platform] {
+		return "", fmt.Errorf("unsupported worker platform: %s", platform)
+	}
+	return platform, nil
+}
+
+func (s *Server) workerJarForPlatform(platform string) string {
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	if platform != "" {
+		dir := s.cfg.WorkerJarDir
+		if dir == "" {
+			dir = filepath.Dir(s.cfg.WorkerJarPath)
+		}
+		candidate := filepath.Join(dir, "hadoop-worker-"+platform+".jar")
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			return candidate
+		}
+	}
+	return s.cfg.WorkerJarPath
+}
+
+func workerJarAvailable(path string) bool {
+	artifact, err := os.Stat(path)
+	return err == nil && artifact.Mode().IsRegular() && artifact.Size() > 0
+}
 
 func (s *Server) handleProvisionWorker(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.requireAuth(w, r, "admin")
@@ -32,18 +66,26 @@ func (s *Server) handleProvisionWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "worker name contains unsupported characters")
 		return
 	}
-	if !workerHasCapability(worker, "kudu") {
-		writeError(w, http.StatusBadRequest, "the Java Worker requires the kudu capability")
-		return
-	}
-	artifact, err := os.Stat(s.cfg.WorkerJarPath)
-	if err != nil || !artifact.Mode().IsRegular() || artifact.Size() == 0 {
-		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; run make build-worker and configure -worker-jar")
+	if !workerHasCapability(worker, "kudu") && !workerHasCapability(worker, "hdfs") && !workerHasCapability(worker, "hive") && !workerHasCapability(worker, "hbase") {
+		writeError(w, http.StatusBadRequest, "the Java Worker requires at least one data source capability")
 		return
 	}
 	var request sshRequest
 	if err := readJSON(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	platform, err := normalizeWorkerPlatform(request.Platform)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if worker.Platform != "" && worker.Platform != platform && request.Platform == "" {
+		platform = worker.Platform
+	}
+	jarPath := s.workerJarForPlatform(platform)
+	if !workerJarAvailable(jarPath) {
+		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; run make build-worker and configure -worker-jar-dir")
 		return
 	}
 	if err := s.applySSHCredential(&request); err != nil {
@@ -78,9 +120,13 @@ func (s *Server) handleProvisionWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create enrollment token")
 		return
 	}
+	if _, err := s.db.Exec(`UPDATE workers SET platform = ?, updated_at = ? WHERE id = ?`, platform, time.Now().UTC(), workerID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update worker platform")
+		return
+	}
 	server := strings.TrimRight(s.cfg.PublicURL, "/")
-	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s%s`,
-		shellQuote(server), shellQuote(token), shellQuote(worker.Name), workerID, shellQuote(installRoot), workerVersionArg(s.cfg.WorkerJarPath))
+	args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s --platform %s%s`,
+		shellQuote(server), shellQuote(token), shellQuote(worker.Name), workerID, shellQuote(installRoot), shellQuote(platform), workerVersionArg(jarPath))
 	output, runErr := runRemoteAgentScript(r.Context(), client, server+"/install-worker.sh", args, request.SudoPassword, 5*time.Minute)
 	safeOutput := redactWorkerProvisionOutput(string(output), token, request.Password, request.PrivateKey,
 		request.PrivateKeyPassphrase, request.SudoPassword, base64.StdEncoding.EncodeToString([]byte(request.SudoPassword)))
@@ -93,7 +139,7 @@ func (s *Server) handleProvisionWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("worker service started but did not register: %v; output: %s", err, strings.TrimSpace(safeOutput)))
 		return
 	}
-	s.audit(user, r, "worker.provision", "worker", fmt.Sprint(workerID), map[string]string{"name": worker.Name, "address": request.Address, "changes_confirmed": "true"})
+	s.audit(user, r, "worker.provision", "worker", fmt.Sprint(workerID), map[string]string{"name": worker.Name, "address": request.Address, "platform": platform, "changes_confirmed": "true"})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": safeOutput, "worker": worker})
 }
 
@@ -108,9 +154,24 @@ func (s *Server) handleProvisionHostWorker(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusNotFound, "host not found")
 		return
 	}
-	artifact, err := os.Stat(s.cfg.WorkerJarPath)
-	if err != nil || !artifact.Mode().IsRegular() || artifact.Size() == 0 {
-		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; run make build-worker and configure -worker-jar")
+	platform, err := normalizeWorkerPlatform("")
+	if r.Body != nil {
+		var request struct {
+			Platform string `json:"platform"`
+		}
+		if err := readJSON(r, &request); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid request")
+			return
+		}
+		platform, err = normalizeWorkerPlatform(request.Platform)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	jarPath := s.workerJarForPlatform(platform)
+	if !workerJarAvailable(jarPath) {
+		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; run make build-worker and configure -worker-jar-dir")
 		return
 	}
 	roots, err := normalizeRoots(host.AllowedRoots)
@@ -145,7 +206,7 @@ func (s *Server) handleProvisionHostWorker(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	worker, err := s.ensureHostWorker(hostID, host.Name)
+	worker, err := s.ensureHostWorker(hostID, host.Name, platform)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to prepare worker record")
 		return
@@ -162,12 +223,12 @@ func (s *Server) handleProvisionHostWorker(w http.ResponseWriter, r *http.Reques
 	s.setWorkerInstallState(worker.ID, "installing", "")
 	worker.InstallState = "installing"
 	worker.InstallError = ""
-	s.audit(user, r, "worker.provision_from_host", "worker", fmt.Sprint(worker.ID), map[string]string{"name": worker.Name, "host_id": fmt.Sprint(hostID), "address": address})
-	go s.installHostWorker(worker.ID, worker.Name, request, token, "/opt/orbit-console")
+	s.audit(user, r, "worker.provision_from_host", "worker", fmt.Sprint(worker.ID), map[string]string{"name": worker.Name, "host_id": fmt.Sprint(hostID), "address": address, "platform": platform})
+	go s.installHostWorker(worker.ID, worker.Name, request, token, "/opt/orbit-console", platform)
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "worker": worker})
 }
 
-func (s *Server) installHostWorker(workerID int64, workerName string, request sshRequest, token, installRoot string) {
+func (s *Server) installHostWorker(workerID int64, workerName string, request sshRequest, token, installRoot, platform string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	redact := func(message string) string {
@@ -179,8 +240,9 @@ func (s *Server) installHostWorker(workerID int64, workerName string, request ss
 	if err == nil {
 		defer client.Close()
 		server := strings.TrimRight(s.cfg.PublicURL, "/")
-		args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s%s`,
-			shellQuote(server), shellQuote(token), shellQuote(workerName), workerID, shellQuote(installRoot), workerVersionArg(s.cfg.WorkerJarPath))
+		jarPath := s.workerJarForPlatform(platform)
+		args := fmt.Sprintf(`bash "$tmp" --confirm-changes --server %s --token %s --name %s --worker-id %d --install-root %s --platform %s%s`,
+			shellQuote(server), shellQuote(token), shellQuote(workerName), workerID, shellQuote(installRoot), shellQuote(platform), workerVersionArg(jarPath))
 		output, runErr := runRemoteAgentScript(ctx, client, server+"/install-worker.sh", args, request.SudoPassword, 5*time.Minute)
 		if runErr != nil {
 			err = fmt.Errorf("%s", strings.TrimSpace(redact(string(output))))
@@ -227,19 +289,23 @@ func workerVersionArg(path string) string {
 	return " --worker-version " + shellQuote(fmt.Sprintf("%s-%s", info.ModTime().Format("20060102.1504"), hex.EncodeToString(sum[:4])))
 }
 
-func (s *Server) ensureHostWorker(hostID int64, hostName string) (shared.Worker, error) {
+func (s *Server) ensureHostWorker(hostID int64, hostName, platform string) (shared.Worker, error) {
+	allCapabilities := []string{"kudu", "hdfs", "hive", "hbase"}
+	capabilitiesJSON, err := json.Marshal(allCapabilities)
+	if err != nil {
+		return shared.Worker{}, err
+	}
 	if worker, err := s.workerByHostID(hostID); err == nil {
-		return worker, nil
+		if _, err := s.db.Exec(`UPDATE workers SET platform = ?, capabilities = ?, updated_at = ? WHERE id = ?`, platform, string(capabilitiesJSON), time.Now().UTC(), worker.ID); err != nil {
+			return shared.Worker{}, err
+		}
+		return s.workerByID(worker.ID)
 	} else if err != sql.ErrNoRows {
 		return shared.Worker{}, err
 	}
 	name := strings.TrimSpace(hostName)
 	if !validWorkerName(name) {
-		name = fmt.Sprintf("kudu-worker-%d", hostID)
-	}
-	capabilitiesJSON, err := json.Marshal([]string{"kudu"})
-	if err != nil {
-		return shared.Worker{}, err
+		name = fmt.Sprintf("worker-%d", hostID)
 	}
 	now := time.Now().UTC()
 	for attempt := 0; attempt < 2; attempt++ {
@@ -247,8 +313,8 @@ func (s *Server) ensureHostWorker(hostID int64, hostName string) (shared.Worker,
 		if attempt == 1 {
 			candidate = fmt.Sprintf("%s-%d", name, hostID)
 		}
-		result, err := s.db.Exec(`INSERT INTO workers(name, capabilities, host_id, created_at, updated_at) VALUES(?, ?, ?, ?, ?)`,
-			candidate, string(capabilitiesJSON), hostID, now, now)
+		result, err := s.db.Exec(`INSERT INTO workers(name, platform, capabilities, host_id, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)`,
+			candidate, platform, string(capabilitiesJSON), hostID, now, now)
 		if err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "unique") {
 				continue
@@ -299,13 +365,15 @@ func (s *Server) handleWorkerDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	var expires sql.NullTime
 	var used sql.NullTime
-	if err := s.db.QueryRow(`SELECT enrollment_expires_at, enrollment_used_at FROM workers WHERE enrollment_token_hash = ?`, hashToken(token)).Scan(&expires, &used); err != nil || !expires.Valid || used.Valid || !time.Now().UTC().Before(expires.Time) {
+	var platform string
+	if err := s.db.QueryRow(`SELECT platform, enrollment_expires_at, enrollment_used_at FROM workers WHERE enrollment_token_hash = ?`, hashToken(token)).Scan(&platform, &expires, &used); err != nil || !expires.Valid || used.Valid || !time.Now().UTC().Before(expires.Time) {
 		writeError(w, http.StatusUnauthorized, "invalid or expired enrollment token")
 		return
 	}
-	file, err := os.Open(s.cfg.WorkerJarPath)
+	jarPath := s.workerJarForPlatform(platform)
+	file, err := os.Open(jarPath)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; run make build-worker and configure -worker-jar")
+		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable; run make build-worker and configure -worker-jar-dir")
 		return
 	}
 	defer file.Close()
@@ -314,8 +382,9 @@ func (s *Server) handleWorkerDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "Worker JAR is unavailable")
 		return
 	}
+	filename := filepath.Base(jarPath)
 	w.Header().Set("Content-Type", "application/java-archive")
-	w.Header().Set("Content-Disposition", `attachment; filename="hadoop-worker.jar"`)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	w.Header().Set("Cache-Control", "no-store")
-	http.ServeContent(w, r, "hadoop-worker.jar", info.ModTime(), file)
+	http.ServeContent(w, r, filename, info.ModTime(), file)
 }

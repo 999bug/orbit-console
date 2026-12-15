@@ -222,6 +222,7 @@ export interface ProvisionInput extends SSHConnection {
   fingerprint: string;
   sudo_password: string;
   install_root: string;
+  platform?: string;
   changes_confirmed?: boolean;
 }
 
@@ -231,19 +232,62 @@ export interface PermissionRepairInput extends SSHConnection {
   changes_confirmed: boolean;
 }
 
-export interface KuduClusterConfig {
-  masters: string;
+export type ClusterType = 'kudu' | 'hdfs' | 'hive' | 'hbase';
+export type ClusterPlatform = 'apache' | 'cdh6' | 'cdp7' | 'fi6.5.1';
+
+export interface ClusterConfig {
+  platform?: ClusterPlatform;
+  masters?: string;
+  default_fs?: string;
+  config_path?: string;
+  ha?: boolean;
+  username?: string;
+  allowed_paths?: string[];
+  address?: string;
+  port?: number;
+  zk_quorum?: string;
+  zk_port?: number;
+  zk_namespace?: string;
+  hive_server_principal?: string;
+  sasl_qop?: string;
+  password?: string;
+  password_configured?: boolean;
+  clear_password?: boolean;
+  allowed_database_prefixes?: string[];
+  config_dir?: string;
+  zookeeper_quorum?: string;
+  zookeeper_port?: number;
+  znode_parent?: string;
+  zookeeper_server_principal?: string;
+  allowed_namespaces?: string[];
   kerberos_enabled?: boolean;
   kerberos_principal?: string;
   kerberos_keytab_path?: string;
   kerberos_krb5_conf_path?: string;
+  [key: string]: unknown;
+}
+
+export interface KuduClusterConfig extends ClusterConfig {
+  masters: string;
+}
+
+export interface HdfsClusterConfig extends ClusterConfig {
+  platform: ClusterPlatform;
+}
+
+export interface HiveClusterConfig extends ClusterConfig {
+  platform: ClusterPlatform;
+}
+
+export interface HBaseClusterConfig extends ClusterConfig {
+  platform: ClusterPlatform;
 }
 
 export interface Cluster {
   id: number;
   name: string;
-  type: string;
-  config: KuduClusterConfig;
+  type: ClusterType;
+  config: ClusterConfig;
   enabled: boolean;
   created_at: string;
   updated_at: string;
@@ -251,8 +295,8 @@ export interface Cluster {
 
 export interface ClusterInput {
   name: string;
-  type: 'kudu';
-  config: KuduClusterConfig;
+  type: ClusterType;
+  config: ClusterConfig;
   enabled?: boolean;
 }
 
@@ -260,6 +304,7 @@ export interface Worker {
   id: number;
   name: string;
   host_id?: number;
+  platform?: string;
   install_state?: string;
   install_error?: string;
   capabilities: string[];
@@ -277,6 +322,7 @@ export interface Worker {
 
 export interface WorkerInput {
   name: string;
+  platform?: string;
   capabilities: string[];
 }
 
@@ -681,4 +727,200 @@ export interface KuduTestRunRecord {
   state: string;
   message?: string;
   tables?: KuduTestTableResult[];
+}
+
+
+export interface HdfsStat {
+  path: string;
+  name: string;
+  is_dir: boolean;
+  size: number;
+  mode: string;
+  owner?: string;
+  group?: string;
+  modified?: string;
+}
+
+export interface HdfsList {
+  path: string;
+  entries: HdfsStat[];
+  truncated?: boolean;
+}
+
+export interface HdfsRead {
+  path: string;
+  size: number;
+  offset: number;
+  length: number;
+  truncated: boolean;
+  content_base64: string;
+}
+
+export interface HdfsProbeResult {
+  ok: boolean;
+  fs_default_fs?: string;
+  elapsed_ms?: number;
+  error?: string;
+}
+
+export interface HiveProbeResult {
+  ok: boolean;
+  version?: string;
+  database_count?: number;
+  elapsed_ms?: number;
+  error?: string;
+}
+
+export interface HBaseProbeResult {
+  ok: boolean;
+  version?: string;
+  namespace_count?: number;
+  elapsed_ms?: number;
+  error?: string;
+}
+
+export interface HiveColumn {
+  name: string;
+  type: string;
+  comment?: string;
+}
+
+export interface HiveDatabaseList {
+  databases: string[];
+}
+
+export interface HiveTableList {
+  database: string;
+  tables: { name: string }[];
+}
+
+export interface HiveTableDescribe {
+  database: string;
+  table: string;
+  columns: HiveColumn[];
+  partition_columns: HiveColumn[];
+  create_sql: string;
+}
+
+export interface HiveQueryResult {
+  columns: HiveColumn[];
+  rows: unknown[][];
+  row_count: number;
+  truncated: boolean;
+  elapsed_ms: number;
+}
+
+export interface HivePartitionList {
+  database: string;
+  table: string;
+  partitions: string[];
+  truncated: boolean;
+}
+
+export interface HBaseNamespaceList {
+  namespaces: string[];
+}
+
+export interface HBaseTableInfo {
+  namespace: string;
+  name: string;
+  full_name: string;
+}
+
+export interface HBaseTableList {
+  namespace?: string | null;
+  tables: HBaseTableInfo[];
+}
+
+export interface HBaseFamilyInfo {
+  name: string;
+  max_versions: number;
+  min_versions: number;
+  time_to_live: number;
+  compression?: string;
+  bloom_filter?: string;
+  block_size: number;
+  block_cache_enabled: boolean;
+  in_memory: boolean;
+}
+
+export interface HBaseTableDescribe {
+  namespace: string;
+  table: string;
+  full_name: string;
+  column_families: HBaseFamilyInfo[];
+}
+
+export interface HBaseCell {
+  family: string;
+  qualifier: string;
+  value: string;
+  value_base64: string;
+  timestamp: number;
+}
+
+export interface HBaseRow {
+  row_key: string;
+  cells: HBaseCell[];
+}
+
+export interface HBaseScanResult {
+  rows: HBaseRow[];
+  count: number;
+  truncated: boolean;
+}
+
+export interface TestSchedule {
+  id: string;
+  name: string;
+  cluster_id: number;
+  cluster_type: ClusterType;
+  enabled: boolean;
+  interval_seconds: number;
+  max_runs?: number | null;
+  end_at_ms?: number | null;
+  targets: string[];
+  actions: Record<string, unknown>;
+  run_count: number;
+  next_run_at_ms?: number | null;
+  last_run_at_ms?: number | null;
+  last_state?: string;
+  last_message?: string;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface TestScheduleInput {
+  cluster_id: number;
+  name?: string | null;
+  enabled?: boolean;
+  interval_seconds: number;
+  max_runs?: number | null;
+  clear_max_runs?: boolean;
+  end_at_ms?: number | null;
+  clear_end_at_ms?: boolean;
+  targets: string[];
+  actions: Record<string, unknown>;
+}
+
+export interface TestTargetResult {
+  target: string;
+  deleted?: number;
+  added?: number;
+  modified?: number;
+  column?: string;
+  failed?: number;
+  message?: string;
+}
+
+export interface TestScheduleRun {
+  id: string;
+  schedule_id: string;
+  job_id?: string;
+  trigger: string;
+  started_at_ms: number;
+  finished_at_ms?: number | null;
+  state: string;
+  message?: string;
+  results: TestTargetResult[];
 }

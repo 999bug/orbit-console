@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 
+	"orbit-console/internal/shared"
+
 	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
 )
@@ -162,6 +164,7 @@ func migrate(db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS workers (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL UNIQUE,
+			platform TEXT NOT NULL DEFAULT '',
 			capabilities TEXT NOT NULL DEFAULT '[]',
 			status TEXT NOT NULL DEFAULT 'offline',
 			last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -256,6 +259,39 @@ func migrate(db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_kudu_schedule_runs_schedule ON kudu_test_schedule_runs(schedule_id, started_at_ms DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_kudu_schedule_runs_job ON kudu_test_schedule_runs(job_id)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_kudu_schedule_runs_unique_job ON kudu_test_schedule_runs(job_id) WHERE job_id <> ''`,
+		`CREATE TABLE IF NOT EXISTS test_schedules (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			cluster_id INTEGER NOT NULL REFERENCES clusters(id) ON DELETE CASCADE,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			interval_seconds INTEGER NOT NULL,
+			max_runs INTEGER,
+			end_at_ms INTEGER,
+			targets TEXT NOT NULL DEFAULT '[]',
+			actions TEXT NOT NULL DEFAULT '{}',
+			run_count INTEGER NOT NULL DEFAULT 0,
+			next_run_at_ms INTEGER,
+			last_run_at_ms INTEGER,
+			last_state TEXT NOT NULL DEFAULT '',
+			last_message TEXT NOT NULL DEFAULT '',
+			created_at_ms INTEGER NOT NULL,
+			updated_at_ms INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS test_schedule_runs (
+			id TEXT PRIMARY KEY,
+			schedule_id TEXT NOT NULL REFERENCES test_schedules(id) ON DELETE CASCADE,
+			job_id TEXT NOT NULL DEFAULT '',
+			trigger TEXT NOT NULL,
+			started_at_ms INTEGER NOT NULL,
+			finished_at_ms INTEGER,
+			state TEXT NOT NULL,
+			message TEXT NOT NULL DEFAULT '',
+			results TEXT NOT NULL DEFAULT '[]'
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_test_schedules_due ON test_schedules(enabled, next_run_at_ms)`,
+		`CREATE INDEX IF NOT EXISTS idx_test_schedule_runs_schedule ON test_schedule_runs(schedule_id, started_at_ms DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_test_schedule_runs_job ON test_schedule_runs(job_id)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_test_schedule_runs_unique_job ON test_schedule_runs(job_id) WHERE job_id <> ''`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {
@@ -288,6 +324,7 @@ func migrate(db *sql.DB) error {
 		{table: "hosts", name: "upgrade_state", definition: "TEXT NOT NULL DEFAULT ''"},
 		{table: "hosts", name: "upgrade_error", definition: "TEXT NOT NULL DEFAULT ''"},
 		{table: "workers", name: "host_id", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{table: "workers", name: "platform", definition: "TEXT NOT NULL DEFAULT ''"},
 		{table: "workers", name: "install_state", definition: "TEXT NOT NULL DEFAULT ''"},
 		{table: "workers", name: "install_error", definition: "TEXT NOT NULL DEFAULT ''"},
 	} {
@@ -301,7 +338,87 @@ func migrate(db *sql.DB) error {
 	if _, err := db.Exec(`UPDATE worker_jobs SET attempt = 1 WHERE attempt = 0 AND status IN ('dispatched', 'running')`); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
+	if err := migrateLegacyKuduSchedules(db); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
 	return nil
+}
+
+// 把旧 kudu_test_schedules / kudu_test_schedule_runs 幂等迁入通用调度表，旧表保留作为只读备份。
+func migrateLegacyKuduSchedules(db *sql.DB) error {
+	if _, err := db.Exec(`INSERT OR IGNORE INTO test_schedules(
+		id, name, cluster_id, enabled, interval_seconds, max_runs, end_at_ms, targets, actions,
+		run_count, next_run_at_ms, last_run_at_ms, last_state, last_message, created_at_ms, updated_at_ms
+	)
+	SELECT id, name, cluster_id, enabled, interval_seconds, max_runs, end_at_ms, tables, actions,
+		run_count, next_run_at_ms, last_run_at_ms, last_state, last_message, created_at_ms, updated_at_ms
+	FROM kudu_test_schedules`); err != nil {
+		return err
+	}
+	rows, err := db.Query(`SELECT id, schedule_id, job_id, trigger, started_at_ms, finished_at_ms, state, message, tables FROM kudu_test_schedule_runs`)
+	if err != nil {
+		return err
+	}
+	type legacyRun struct {
+		id, scheduleID, jobID, trigger, state, message string
+		startedAtMs                                    int64
+		finishedAtMs                                   sql.NullInt64
+		results                                        string
+	}
+	runs := make([]legacyRun, 0)
+	for rows.Next() {
+		var run legacyRun
+		if err := rows.Scan(&run.id, &run.scheduleID, &run.jobID, &run.trigger, &run.startedAtMs,
+			&run.finishedAtMs, &run.state, &run.message, &run.results); err != nil {
+			rows.Close()
+			return err
+		}
+		runs = append(runs, run)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, run := range runs {
+		results := convertLegacyKuduRunResults(run.results)
+		if _, err := db.Exec(`INSERT OR IGNORE INTO test_schedule_runs(id, schedule_id, job_id, trigger, started_at_ms, finished_at_ms, state, message, results) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			run.id, run.scheduleID, run.jobID, run.trigger, run.startedAtMs, nullableInt64Value(run.finishedAtMs), run.state, run.message, results); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func nullableInt64Value(value sql.NullInt64) any {
+	if !value.Valid {
+		return nil
+	}
+	return value.Int64
+}
+
+func convertLegacyKuduRunResults(raw string) string {
+	var legacy []struct {
+		Table   string `json:"table"`
+		Deleted int    `json:"deleted"`
+		Added   int    `json:"added"`
+		Column  string `json:"column"`
+		Failed  int    `json:"failed"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(raw), &legacy); err != nil {
+		return "[]"
+	}
+	results := make([]shared.TestTargetResult, 0, len(legacy))
+	for _, item := range legacy {
+		results = append(results, shared.TestTargetResult{
+			Target: item.Table, Deleted: item.Deleted, Added: item.Added,
+			Column: item.Column, Failed: item.Failed, Message: item.Message,
+		})
+	}
+	encoded, err := json.Marshal(results)
+	if err != nil {
+		return "[]"
+	}
+	return string(encoded)
 }
 
 func addColumnIfMissing(db *sql.DB, table, name, definition string) error {

@@ -2,6 +2,7 @@ package control
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -52,8 +53,23 @@ type compareRunJobPayload struct {
 }
 
 func (s *Server) prepareWorkerJobPayloadTx(tx *sql.Tx, cluster shared.Cluster, operation string, payload json.RawMessage) ([]byte, []kuduResourceRequirement, error) {
+	if cluster.Type == "hive" && cluster.Config != nil {
+		if password, ok := cluster.Config["password"].(string); ok && password != "" {
+			ciphertext, err := s.encryptCredentialSecret(password)
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to protect cluster credentials")
+			}
+			config := make(map[string]any, len(cluster.Config))
+			for key, value := range cluster.Config {
+				config[key] = value
+			}
+			delete(config, "password")
+			config["password_ciphertext"] = base64.StdEncoding.EncodeToString(ciphertext)
+			cluster.Config = config
+		}
+	}
 	envelope := workerJobEnvelope{Cluster: cluster, Request: payload}
-	locks, err := workerJobResourceRequirements(cluster.ID, operation, payload)
+	locks, err := workerJobResourceRequirements(cluster, operation, payload)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -112,7 +128,11 @@ func canonicalizeWorkerJobOperation(operation string, payload json.RawMessage) (
 	return "kudu.tables.drop", canonical, nil
 }
 
-func workerJobResourceRequirements(clusterID int64, operation string, payload json.RawMessage) ([]kuduResourceRequirement, error) {
+func workerJobResourceRequirements(cluster shared.Cluster, operation string, payload json.RawMessage) ([]kuduResourceRequirement, error) {
+	if strings.HasPrefix(operation, "hdfs.") || strings.HasPrefix(operation, "hive.") || strings.HasPrefix(operation, "hbase.") {
+		return datasourceResourceRequirements(cluster, operation, payload)
+	}
+	clusterID := cluster.ID
 	switch operation {
 	case "kudu.table.create":
 		var request tableJobPayload
@@ -280,8 +300,8 @@ func acquireResourceLocksTx(tx *sql.Tx, jobID string, requirements []kuduResourc
 		}
 		seen[dedupKey] = true
 		for _, lock := range held {
-			if lock.clusterID == requirement.ClusterID && lock.jobID != jobID && kuduResourceKeysOverlap(lock.key, requirement.Key) {
-				return jobConflict(fmt.Sprintf("Kudu resources are locked by another job: %s", requirement.Key))
+			if lock.clusterID == requirement.ClusterID && lock.jobID != jobID && resourceKeysOverlap(lock.key, requirement.Key) {
+				return jobConflict(fmt.Sprintf("resources are locked by another job: %s", requirement.Key))
 			}
 		}
 	}

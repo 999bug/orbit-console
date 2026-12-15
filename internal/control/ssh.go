@@ -28,6 +28,7 @@ type sshRequest struct {
 	Fingerprint          string `json:"fingerprint"`
 	SudoPassword         string `json:"sudo_password"`
 	InstallRoot          string `json:"install_root"`
+	Platform             string `json:"platform,omitempty"`
 	ChangesConfirmed     bool   `json:"changes_confirmed"`
 }
 

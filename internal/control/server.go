@@ -33,6 +33,7 @@ type Config struct {
 	AdminPassword string
 	AgentBinDir   string
 	WorkerJarPath string
+	WorkerJarDir  string
 	Version       string
 }
 
@@ -74,6 +75,9 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if cfg.WorkerJarPath == "" {
 		cfg.WorkerJarPath = filepath.Join(cfg.AgentBinDir, "hadoop-worker.jar")
+	}
+	if cfg.WorkerJarDir == "" {
+		cfg.WorkerJarDir = filepath.Dir(cfg.WorkerJarPath)
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, err
@@ -202,6 +206,14 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/jobs", s.handleJobs)
 	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.handleCancelJob)
+
+	mux.HandleFunc("GET /api/test-schedules", s.handleTestSchedules)
+	mux.HandleFunc("POST /api/test-schedules", s.handleCreateTestSchedule)
+	mux.HandleFunc("PUT /api/test-schedules/{id}", s.handleUpdateTestSchedule)
+	mux.HandleFunc("DELETE /api/test-schedules/{id}", s.handleDeleteTestSchedule)
+	mux.HandleFunc("POST /api/test-schedules/{id}/run", s.handleRunTestSchedule)
+	mux.HandleFunc("POST /api/test-schedules/{id}/toggle", s.handleToggleTestSchedule)
+	mux.HandleFunc("GET /api/test-schedules/{id}/runs", s.handleTestScheduleRuns)
 
 	mux.HandleFunc("GET /api/kudu/test-schedules", s.handleKuduTestSchedules)
 	mux.HandleFunc("POST /api/kudu/test-schedules", s.handleCreateKuduTestSchedule)
