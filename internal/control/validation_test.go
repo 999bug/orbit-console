@@ -62,6 +62,59 @@ func TestValidateCluster(t *testing.T) {
 	}
 }
 
+func TestValidateClusterKerberos(t *testing.T) {
+	cluster := shared.Cluster{Name: "kudu-secure", Type: "kudu", Config: map[string]any{
+		"masters":                 " 127.0.0.1:7051 ",
+		"kerberos_enabled":        true,
+		"kerberos_principal":      " orbit@EXAMPLE.COM ",
+		"kerberos_keytab_path":    " /etc/security/keytabs/orbit.keytab ",
+		"kerberos_krb5_conf_path": " /etc/krb5.conf ",
+	}, Enabled: true}
+	if err := validateCluster(&cluster); err != nil {
+		t.Fatal(err)
+	}
+	if cluster.Config["kerberos_enabled"] != true ||
+		cluster.Config["kerberos_principal"] != "orbit@EXAMPLE.COM" ||
+		cluster.Config["kerberos_keytab_path"] != "/etc/security/keytabs/orbit.keytab" ||
+		cluster.Config["kerberos_krb5_conf_path"] != "/etc/krb5.conf" {
+		t.Fatalf("unexpected normalized kerberos config: %+v", cluster.Config)
+	}
+
+	disabled := shared.Cluster{Name: "kudu-plain", Type: "kudu", Config: map[string]any{
+		"masters":              "127.0.0.1:7051",
+		"kerberos_enabled":     false,
+		"kerberos_principal":   " ",
+		"kerberos_keytab_path": "",
+	}, Enabled: true}
+	if err := validateCluster(&disabled); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := disabled.Config["kerberos_principal"]; ok {
+		t.Fatal("expected empty kerberos_principal to be removed")
+	}
+	if _, ok := disabled.Config["kerberos_keytab_path"]; ok {
+		t.Fatal("expected empty kerberos_keytab_path to be removed")
+	}
+
+	invalid := []map[string]any{
+		{"masters": "127.0.0.1:7051", "kerberos_enabled": true},
+		{"masters": "127.0.0.1:7051", "kerberos_enabled": true, "kerberos_principal": "orbit@EXAMPLE.COM"},
+		{"masters": "127.0.0.1:7051", "kerberos_enabled": true, "kerberos_principal": "orbit@EXAMPLE.COM", "kerberos_keytab_path": "relative.keytab"},
+		{"masters": "127.0.0.1:7051", "kerberos_enabled": true, "kerberos_principal": "orbit@EXAMPLE.COM", "kerberos_keytab_path": "/etc/orbit.keytab", "kerberos_krb5_conf_path": "krb5.conf"},
+		{"masters": "127.0.0.1:7051", "kerberos_enabled": "true", "kerberos_principal": "orbit@EXAMPLE.COM", "kerberos_keytab_path": "/etc/orbit.keytab"},
+		{"masters": "127.0.0.1:7051", "kerberos_enabled": true, "kerberos_principal": 123, "kerberos_keytab_path": "/etc/orbit.keytab"},
+		{"masters": "127.0.0.1:7051", "kerberos_enabled": true, "kerberos_principal": "orbit @EXAMPLE.COM", "kerberos_keytab_path": "/etc/orbit.keytab"},
+		{"masters": "127.0.0.1:7051", "kerberos_enabled": true, "kerberos_principal": "orbit@EXAMPLE.COM", "kerberos_keytab_path": "/etc/orbit\n.keytab"},
+		{"masters": "127.0.0.1:7051", "kerberos_enabled": false, "kerberos_keytab_path": "relative.keytab"},
+	}
+	for _, config := range invalid {
+		candidate := shared.Cluster{Name: "kudu-secure", Type: "kudu", Config: config, Enabled: true}
+		if err := validateCluster(&candidate); err == nil {
+			t.Fatalf("expected invalid kerberos config error for %+v", config)
+		}
+	}
+}
+
 func TestNextTaskRun(t *testing.T) {
 	after := mustTime(t, "2026-11-26T01:58:30Z")
 	next := nextTaskRun("*/5 * * * *", "UTC", after)

@@ -432,6 +432,41 @@ class KuduJobHandlerTest {
     }
 
     @Test
+    void mapsKerberosFieldsIntoRuntimeClusterConfig() {
+        when(runtime.probe()).thenReturn(new com.orbit.hadoop.kudu.KuduConnectionManager.ProbeResult(
+                true, 1, 5, null));
+        JobCluster cluster = new JobCluster("1", "secure", "kudu",
+                new ClusterConnectionConfig("master:7051", null, null, null, null, null, null, null,
+                        true, "orbit@EXAMPLE.COM", "/etc/security/keytabs/orbit.keytab", "/etc/krb5.conf"));
+        WorkerJob secureJob = new WorkerJob("job-1", 1L, "kudu.cluster.test",
+                new WorkerJob.Payload(cluster, null), "dispatch-1", EXPIRES);
+
+        JobResult result = handler.handle(secureJob);
+
+        assertSuccess(result);
+        ArgumentCaptor<ClusterConfig> captor = ArgumentCaptor.forClass(ClusterConfig.class);
+        verify(runtimeFactory).create(captor.capture());
+        ClusterConfig config = captor.getValue();
+        assertTrue(config.kerberos());
+        assertEquals("orbit@EXAMPLE.COM", config.kerberosPrincipal());
+        assertEquals("/etc/security/keytabs/orbit.keytab", config.kerberosKeytabPath());
+        assertEquals("/etc/krb5.conf", config.kerberosKrb5ConfPath());
+    }
+
+    @Test
+    void deserializesKerberosFieldsFromSnakeCaseConfig() throws Exception {
+        ClusterConnectionConfig config = mapper.readValue("""
+                {"masters":"master:7051","kerberos_enabled":true,"kerberos_principal":"orbit@EXAMPLE.COM",
+                 "kerberos_keytab_path":"/etc/security/keytabs/orbit.keytab","kerberos_krb5_conf_path":"/etc/krb5.conf"}
+                """, ClusterConnectionConfig.class);
+
+        assertEquals(Boolean.TRUE, config.kerberosEnabled());
+        assertEquals("orbit@EXAMPLE.COM", config.kerberosPrincipal());
+        assertEquals("/etc/security/keytabs/orbit.keytab", config.kerberosKeytabPath());
+        assertEquals("/etc/krb5.conf", config.kerberosKrb5ConfPath());
+    }
+
+    @Test
     void replicasOperationExplicitlyReportsUnsupportedClientLimitation() {
         JobResult result = handler.handle(job("kudu.table.replicas", json("{\"table\":\"db.t\"}")));
 

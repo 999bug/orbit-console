@@ -306,7 +306,9 @@ public class KuduJobHandler {
         }
         return new ClusterConfig(id, name, source.masters(), source.operationTimeoutMs(),
                 source.adminTimeoutMs(), source.connectTimeoutMs(), source.webUiEnabled(),
-                source.webUiPortOffset(), source.webUiScheme(), source.webUiBaseUrls());
+                source.webUiPortOffset(), source.webUiScheme(), source.webUiBaseUrls(),
+                source.kerberosEnabled(), source.kerberosPrincipal(), source.kerberosKeytabPath(),
+                source.kerberosKrb5ConfPath());
     }
 
     private void requireNotExpired(String expiresAt) {

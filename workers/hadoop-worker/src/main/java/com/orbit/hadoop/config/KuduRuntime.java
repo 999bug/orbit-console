@@ -20,7 +20,6 @@ import com.orbit.hadoop.service.TestActionService;
 public class KuduRuntime implements AutoCloseable {
 
     private final ClusterConfig config;
-    private final KuduProperties properties;
     private final KuduConnectionManager connection;
     private final TableCatalogService catalog;
     private final TableSchemaService schema;
@@ -34,11 +33,12 @@ public class KuduRuntime implements AutoCloseable {
 
     public KuduRuntime(ClusterConfig config, KuduProperties props, ObjectMapper mapper) {
         this.config = config;
-        this.properties = props;
         this.connection = new KuduConnectionManager(config.masters(),
                 config.operationTimeout(props.getOperationTimeoutMs()),
                 config.adminTimeout(props.getAdminTimeoutMs()),
-                config.connectTimeout(props.getConnectTimeoutMs()));
+                config.connectTimeout(props.getConnectTimeoutMs()),
+                config.kerberos(), config.kerberosPrincipal(), config.kerberosKeytabPath(),
+                config.kerberosKrb5ConfPath());
         MasterWebUiClient webUi = new MasterWebUiClient(config, connection, props, mapper);
         this.catalog = new TableCatalogService(connection, webUi);
         this.schema = new TableSchemaService(connection, catalog);
@@ -56,9 +56,7 @@ public class KuduRuntime implements AutoCloseable {
     }
 
     public KuduConnectionManager.ProbeResult probe() {
-        return KuduConnectionManager.probe(connection.masters(), connection.operationTimeoutMs(),
-                config.adminTimeout(properties.getAdminTimeoutMs()),
-                config.connectTimeout(properties.getConnectTimeoutMs()));
+        return connection.probe();
     }
 
     public TableCatalogService catalog() {

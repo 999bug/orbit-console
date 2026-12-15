@@ -59,7 +59,7 @@ export function ClustersPage() {
     const kuduClusters = clusters.filter((cluster) => cluster.type === 'kudu');
     if (!keyword) return kuduClusters;
     return kuduClusters.filter((cluster) =>
-      [cluster.name, cluster.type, cluster.config.masters].some((value) => value?.toLowerCase().includes(keyword)),
+      [cluster.name, cluster.type, cluster.config.masters, cluster.config.kerberos_principal].some((value) => value?.toLowerCase().includes(keyword)),
     );
   }, [clusters, search]);
 
@@ -129,6 +129,14 @@ export function ClustersPage() {
       render: (_, cluster) => <Typography.Text className="mono path-text">{cluster.config.masters}</Typography.Text>,
     },
     {
+      title: '认证方式',
+      key: 'auth',
+      width: 120,
+      render: (_, cluster) => cluster.config.kerberos_enabled
+        ? <Tag color="gold">Kerberos</Tag>
+        : <Tag color="default">无认证</Tag>,
+    },
+    {
       title: '状态',
       key: 'enabled',
       width: 100,
@@ -195,7 +203,7 @@ export function ClustersPage() {
             rowKey="id"
             columns={columns}
             dataSource={filtered}
-            scroll={{ x: 1050 }}
+            scroll={{ x: 1170 }}
             pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (total) => `共 ${total} 个集群` }}
             locale={{ emptyText: '暂无集群' }}
           />

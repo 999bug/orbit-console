@@ -672,6 +672,44 @@ func TestWorkerJobProtocolMigrationFromLegacySchema(t *testing.T) {
 	}
 }
 
+func TestKuduClusterKerberosConfigNormalizedAndForwarded(t *testing.T) {
+	fixture := newKuduProtocolFixture(t)
+	var cluster shared.Cluster
+	requestJSON(t, fixture.admin, http.MethodPost, fixture.base+"/api/clusters", map[string]any{
+		"name": "secure-kudu", "type": "kudu", "enabled": true,
+		"config": map[string]any{
+			"masters":                 " 127.0.0.3:7051 ",
+			"kerberos_enabled":        true,
+			"kerberos_principal":      " orbit@EXAMPLE.COM ",
+			"kerberos_keytab_path":    " /etc/orbit-console/keytabs/orbit.keytab ",
+			"kerberos_krb5_conf_path": " /etc/krb5.conf ",
+		},
+	}, &cluster, nil)
+	if cluster.Config["kerberos_enabled"] != true ||
+		cluster.Config["kerberos_principal"] != "orbit@EXAMPLE.COM" ||
+		cluster.Config["kerberos_keytab_path"] != "/etc/orbit-console/keytabs/orbit.keytab" ||
+		cluster.Config["kerberos_krb5_conf_path"] != "/etc/krb5.conf" {
+		t.Fatalf("unexpected stored kerberos config: %+v", cluster.Config)
+	}
+	_, status, body := postProtocolJobOnCluster(t, fixture, cluster.ID, "kudu.cluster.test", map[string]any{}, "")
+	if status != http.StatusAccepted {
+		t.Fatalf("create kerberos cluster test job = %d: %s", status, body)
+	}
+	dispatched := dispatchProtocolJob(t, fixture)
+	var envelope struct {
+		Cluster shared.Cluster `json:"cluster"`
+	}
+	if err := json.Unmarshal(dispatched.Payload, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Cluster.Config["kerberos_enabled"] != true ||
+		envelope.Cluster.Config["kerberos_principal"] != "orbit@EXAMPLE.COM" ||
+		envelope.Cluster.Config["kerberos_keytab_path"] != "/etc/orbit-console/keytabs/orbit.keytab" ||
+		envelope.Cluster.Config["kerberos_krb5_conf_path"] != "/etc/krb5.conf" {
+		t.Fatalf("worker did not receive kerberos config: %+v", envelope.Cluster.Config)
+	}
+}
+
 func countKuduTestRows(t *testing.T, server *Server, query string, args ...any) int {
 	t.Helper()
 	var count int

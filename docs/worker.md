@@ -7,6 +7,7 @@ Orbit Console 提供可选的 Java Worker，用于执行 Kudu 集群与表操作
 - [目标机变更](#目标机变更)
 - [注册与令牌](#注册与令牌)
 - [支持的操作](#支持的操作)
+- [Kerberos 认证](#kerberos-认证)
 - [服务排查](#服务排查)
 - [删除与重新部署](#删除与重新部署)
 
@@ -113,6 +114,35 @@ SSH 账号需要具备 root 或 sudo 权限。项目不会自动安装 Java 或�
 - 单表、按逻辑库、按恢复前缀的表结构与数据比对
 - 随机删行、测试列添加/替换、生成行写入及定时测试调度
 - 修改副本数入口；当前 Kudu Client 1.17.1 不支持，返回 UNSUPPORTED
+
+## Kerberos 认证
+
+大数据平台为 Kudu 开启 Kerberos 时，可在“Kudu 集群”的添加或编辑表单中开启 Kerberos 认证，并填写以下配置：
+
+| 界面字段 | 配置键 | 说明 |
+| --- | --- | --- |
+| Kerberos 认证 | `kerberos_enabled` | 开启后 Worker 使用 keytab 登录，Kudu 客户端强制双向认证（`requireAuthentication(true)`） |
+| Kerberos Principal | `kerberos_principal` | 具备 Kudu 访问权限的客户端 principal，例如 `orbit@EXAMPLE.COM` |
+| Keytab 文件路径 | `kerberos_keytab_path` | Worker 主机上的绝对路径，`orbit-worker` 账号必须可读 |
+| krb5.conf 路径（可选） | `kerberos_krb5_conf_path` | 留空时使用 Worker 主机的默认 Kerberos 配置（通常为 `/etc/krb5.conf`） |
+
+部署与配置注意事项：
+
+- Keytab 由管理员在 Worker 主机本地准备，控制面不保存 keytab 内容，也不会通过 SSH 下发 keytab。
+- Worker 以 `orbit-worker` 账号运行，systemd 单元启用 `ProtectSystem=strict` 与 `ProtectHome=true`，不能读取 `/home`、`/root` 下的文件。建议在 Worker 主机创建单独目录并授权：
+
+```bash
+sudo install -d -o root -g orbit-worker -m 0750 /etc/orbit-console/keytabs
+sudo install -o root -g orbit-worker -m 0640 /path/to/orbit.keytab /etc/orbit-console/keytabs/orbit.keytab
+```
+
+- 若 keytab 放在平台既有目录（例如 `/etc/security/keytabs`），需要确认父目录对 `orbit-worker` 有进入权限，且文件可读；SELinux 主机还需处理文件上下文。
+- Master RPC 地址建议使用与 Kudu 服务端 principal（通常为 `kudu/<master-host>@REALM`）匹配的主机名或 FQDN。使用 IP 时需要 Worker 主机具备可用的正向/反向 DNS 或 `/etc/hosts`，并在 `krb5.conf` 中启用相应的 canonicalize 配置，否则 GSSAPI 协商可能失败。
+- Worker 每次作业通过 JAAS `Krb5LoginModule` 从 keytab 登录得到 `Subject`，在 `Subject.doAs` 中创建 `KuduClient`。长作业在 TGT 到期前会自动重新登录，并替换同一 `Subject` 内的 Kerberos 凭据，以支持长耗时维护与比对任务。
+- 配置自定义 `kerberos_krb5_conf_path` 时，Worker 在登录前设置 `java.security.krb5.conf` 并刷新 Kerberos 配置；多个不同 realm 的集群共用同一 Worker 时，建议使用统一的 `krb5.conf` 或在 Worker 主机层面固定配置。
+- Master Web UI 仍按匿名 HTTP 探测。部分 Kerberos 平台会为 Web UI 启用 SPNEGO 并返回 HTTP 401；此时集群状态中的 Web UI 补充信息与表统计会降级，不影响表/行/DDL 等 Kudu RPC 操作。
+- Java 版本仍限 17 或 21。Java 24+ 已移除 Security Manager，Kudu 客户端依赖的 `Subject.getSubject` 会直接失败。
+- 保存配置后可在“Kudu 集群”页点击“测试连接”验证：测试会执行 Kerberos 登录、连接 Master 并列出表；失败原因会显示在作业错误信息中。
 
 ## 任务、进度与调度
 

@@ -58,4 +58,8 @@ public class WorkerException extends RuntimeException {
     public static WorkerException canceled(String message) {
         return new WorkerException("JOB_CANCELED", message, false);
     }
+
+    public static WorkerException kerberosAuthFailed(String message, Throwable cause) {
+        return new WorkerException("KERBEROS_AUTH_FAILED", message, false, cause);
+    }
 }

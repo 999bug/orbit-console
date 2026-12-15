@@ -6,8 +6,11 @@ import org.apache.kudu.client.KuduTable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.security.auth.Subject;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.security.PrivilegedActionException;
+import java.security.PrivilegedExceptionAction;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -26,10 +29,17 @@ public class KuduConnectionManager {
     private final int operationTimeoutMs;
     private final int adminTimeoutMs;
     private final int connectTimeoutMs;
+    private final KerberosLogin kerberos;
     private final Map<String, KuduTable> tableCache = new ConcurrentHashMap<>();
     private volatile Conn current;
 
     public KuduConnectionManager(String masters, int operationTimeoutMs, int adminTimeoutMs, int connectTimeoutMs) {
+        this(masters, operationTimeoutMs, adminTimeoutMs, connectTimeoutMs, false, null, null, null);
+    }
+
+    public KuduConnectionManager(String masters, int operationTimeoutMs, int adminTimeoutMs, int connectTimeoutMs,
+                                 boolean kerberosEnabled, String kerberosPrincipal, String kerberosKeytabPath,
+                                 String kerberosKrb5ConfPath) {
         if (operationTimeoutMs <= 0 || adminTimeoutMs <= 0 || connectTimeoutMs <= 0) {
             throw WorkerException.badRequest("Kudu timeouts must be positive");
         }
@@ -37,6 +47,9 @@ public class KuduConnectionManager {
         this.operationTimeoutMs = operationTimeoutMs;
         this.adminTimeoutMs = adminTimeoutMs;
         this.connectTimeoutMs = connectTimeoutMs;
+        this.kerberos = kerberosEnabled
+                ? new KerberosLogin(kerberosPrincipal, kerberosKeytabPath, kerberosKrb5ConfPath)
+                : null;
     }
 
     public Conn conn() {
@@ -114,7 +127,7 @@ public class KuduConnectionManager {
         if (!tcpReachable(normalized, TCP_PROBE_TIMEOUT_MS)) {
             throw WorkerException.unavailable("Kudu master addresses are unreachable", null);
         }
-        KuduClient client = builder(String.join(",", normalized));
+        KuduClient client = createClient(String.join(",", normalized));
         try {
             client.getTablesList();
         } catch (Exception e) {
@@ -128,24 +141,32 @@ public class KuduConnectionManager {
         return new Conn(client, String.join(",", normalized), System.currentTimeMillis());
     }
 
-    public static ProbeResult probe(String masters, int operationTimeoutMs, int adminTimeoutMs,
-                                    int connectTimeoutMs) {
+    private KuduClient createClient(String masterAddresses) {
+        if (kerberos == null) {
+            return builder(masterAddresses).build();
+        }
+        Subject subject = kerberos.login();
+        try {
+            return Subject.doAs(subject, (PrivilegedExceptionAction<KuduClient>) () ->
+                    builder(masterAddresses).requireAuthentication(true).build());
+        } catch (PrivilegedActionException e) {
+            Exception cause = e.getException();
+            if (cause instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw KuduErrors.translate(cause, "connect to Kudu");
+        } catch (RuntimeException e) {
+            throw KuduErrors.translate(e, "connect to Kudu");
+        }
+    }
+
+    public ProbeResult probe() {
         long started = System.currentTimeMillis();
-        List<String> normalized = normalize(masters);
-        if (normalized.isEmpty()) {
-            return new ProbeResult(false, -1, 0, "Kudu masters must use host:port[,host:port] format");
-        }
-        if (!tcpReachable(normalized, TCP_PROBE_TIMEOUT_MS)) {
-            return new ProbeResult(false, -1, System.currentTimeMillis() - started,
-                    "Kudu master addresses are unreachable");
-        }
-        try (KuduClient probeClient = new KuduClient.KuduClientBuilder(String.join(",", normalized))
-                .defaultOperationTimeoutMs(operationTimeoutMs)
-                .defaultAdminOperationTimeoutMs(adminTimeoutMs)
-                .connectionNegotiationTimeoutMs(connectTimeoutMs)
-                .build()) {
-            int tables = probeClient.getTablesList().getTablesList().size();
+        try {
+            int tables = listTables().size();
             return new ProbeResult(true, tables, System.currentTimeMillis() - started, null);
+        } catch (WorkerException e) {
+            return new ProbeResult(false, -1, System.currentTimeMillis() - started, e.getMessage());
         } catch (Exception e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
@@ -178,12 +199,11 @@ public class KuduConnectionManager {
         return false;
     }
 
-    private KuduClient builder(String masters) {
+    private KuduClient.KuduClientBuilder builder(String masters) {
         return new KuduClient.KuduClientBuilder(masters)
                 .defaultOperationTimeoutMs(operationTimeoutMs)
                 .defaultAdminOperationTimeoutMs(adminTimeoutMs)
-                .connectionNegotiationTimeoutMs(connectTimeoutMs)
-                .build();
+                .connectionNegotiationTimeoutMs(connectTimeoutMs);
     }
 
     public static List<String> normalize(String masters) {
@@ -223,6 +243,9 @@ public class KuduConnectionManager {
             } catch (Exception e) {
                 log.warn("failed to close kudu client: {}", e.getMessage());
             }
+        }
+        if (kerberos != null) {
+            kerberos.close();
         }
     }
 

@@ -222,8 +222,93 @@ func validateCluster(cluster *shared.Cluster) error {
 			return err
 		}
 		cluster.Config["masters"] = normalized
+		if err := normalizeKuduKerberosConfig(cluster.Config); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func normalizeKuduKerberosConfig(config map[string]any) error {
+	enabled := false
+	if raw, ok := config["kerberos_enabled"]; ok {
+		if raw == nil {
+			delete(config, "kerberos_enabled")
+		} else {
+			value, isBool := raw.(bool)
+			if !isBool {
+				return fmt.Errorf("kerberos_enabled must be a boolean")
+			}
+			enabled = value
+			config["kerberos_enabled"] = value
+		}
+	}
+	principal, err := normalizeKerberosString(config, "kerberos_principal", 512)
+	if err != nil {
+		return err
+	}
+	if strings.ContainsAny(principal, " \t") {
+		return fmt.Errorf("kerberos_principal must not contain whitespace")
+	}
+	keytabPath, err := normalizeKerberosString(config, "kerberos_keytab_path", 1024)
+	if err != nil {
+		return err
+	}
+	krb5ConfPath, err := normalizeKerberosString(config, "kerberos_krb5_conf_path", 1024)
+	if err != nil {
+		return err
+	}
+	for name, value := range map[string]string{
+		"kerberos_keytab_path":     keytabPath,
+		"kerberos_krb5_conf_path": krb5ConfPath,
+	} {
+		if value == "" {
+			continue
+		}
+		if !strings.HasPrefix(value, "/") {
+			return fmt.Errorf("%s must be an absolute path", name)
+		}
+	}
+	if enabled {
+		if principal == "" {
+			return fmt.Errorf("kerberos_principal is required when Kerberos is enabled")
+		}
+		if keytabPath == "" {
+			return fmt.Errorf("kerberos_keytab_path is required when Kerberos is enabled")
+		}
+	}
+	return nil
+}
+
+func normalizeKerberosString(config map[string]any, key string, maxLen int) (string, error) {
+	raw, ok := config[key]
+	if !ok || raw == nil {
+		delete(config, key)
+		return "", nil
+	}
+	value, isString := raw.(string)
+	if !isString {
+		return "", fmt.Errorf("%s must be a string", key)
+	}
+	value = strings.TrimSpace(value)
+	if len(value) > maxLen || containsControlChars(value) {
+		return "", fmt.Errorf("invalid %s", key)
+	}
+	if value == "" {
+		delete(config, key)
+		return "", nil
+	}
+	config[key] = value
+	return value, nil
+}
+
+func containsControlChars(value string) bool {
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeKuduMasters(raw string) (string, error) {

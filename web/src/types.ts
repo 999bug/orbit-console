@@ -233,6 +233,10 @@ export interface PermissionRepairInput extends SSHConnection {
 
 export interface KuduClusterConfig {
   masters: string;
+  kerberos_enabled?: boolean;
+  kerberos_principal?: string;
+  kerberos_keytab_path?: string;
+  kerberos_krb5_conf_path?: string;
 }
 
 export interface Cluster {

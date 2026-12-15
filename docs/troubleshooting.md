@@ -12,6 +12,7 @@
 - [主机指纹不匹配](#主机指纹不匹配)
 - [Agent 离线](#agent-离线)
 - [Worker 自动部署失败](#worker-自动部署失败)
+- [Kudu Kerberos 认证失败](#kudu-kerberos-认证失败)
 - [Worker 重启后离线](#worker-重启后离线)
 - [忘记管理员密码](#忘记管理员密码)
 - [重复运行启动脚本](#重复运行启动脚本)
@@ -172,6 +173,32 @@ journalctl -u orbit-console-worker@<ID> -n 100 --no-pager
 如果日志提示 `Unit orbit-console-worker@<ID>.service has a bad unit file setting`，检查 `/etc/systemd/system/orbit-console-worker@.service` 的 `WorkingDirectory=` 是否带引号。systemd 不会去掉该指令值的引号，会把路径开头的 `"` 当作路径内容并判定为相对路径，导致服务无法启动。0.1.1 之前的控制服务会生成带引号的单元文件；升级控制服务后重新部署即可。临时手动修复：去掉 `WorkingDirectory` 值两侧的引号，执行 `systemctl daemon-reload`，再重启对应服务。
 
 如果 Worker 已注册，但 Kudu 操作报 `java.lang.UnsupportedOperationException: getSubject is not supported`，说明目标机正在使用 Java 24+。Java 24 起 Security Manager 被永久禁用，Kudu 客户端依赖的 `Subject.getSubject` 不再可用。请在目标机安装 Java 17 或 21 后重新部署 Worker；安装器会跳过 Java 24+。
+
+## Kudu Kerberos 认证失败
+
+现象：Kudu 操作失败，错误码为 `KERBEROS_AUTH_FAILED`，或错误信息包含 `Kerberos login failed`、`Kerberos keytab is not readable`、`Kerberos authentication failed`。
+
+排查：
+
+1. 确认 `kerberos_principal` 在 KDC 中存在，并且该 principal 在 Kudu 侧具备对应库表的访问权限。
+2. 在 Worker 主机确认 `orbit-worker` 账号可以读取 keytab。没有 `klist` 时先安装 `krb5-workstation`（RHEL 系）或 `krb5-user`（Debian 系）：
+
+```bash
+sudo -u orbit-worker test -r /etc/orbit-console/keytabs/orbit.keytab && echo readable
+sudo -u orbit-worker klist -kte /etc/orbit-console/keytabs/orbit.keytab
+```
+
+3. 检查 keytab 路径与权限：Worker 的 systemd 单元启用了 `ProtectSystem=strict`、`ProtectHome=true`，不能读取 `/home`、`/root` 下的 keytab；同时确认父目录可被 `orbit-worker` 进入，SELinux 主机检查审计日志或文件上下文。
+4. 检查 `krb5.conf`（或配置的 `kerberos_krb5_conf_path`）中的 `default_realm`、`kdc`、realm 映射是否正确，Worker 主机时间与 KDC 偏差过大（通常超过 5 分钟）会导致登录失败。
+5. Master 地址使用主机名或 FQDN，并确认 Worker 主机能正向、反向解析到 Kudu 服务端 principal 对应的主机名（通常为 `kudu/<master-host>@REALM`）。使用 IP 地址时容易出现 GSSAPI 协商失败。
+6. 查看 Worker 日志定位详细原因：
+
+```bash
+systemctl status orbit-console-worker@<ID>
+journalctl -u orbit-console-worker@<ID> -n 100 --no-pager
+```
+
+临时排查可在 `/etc/orbit-console/worker-<ID>.env` 中追加 `JAVA_TOOL_OPTIONS="-Dsun.security.krb5.debug=true -Dkudu.jaas.debug=true"` 后重启服务；排查完成后移除该配置，重新部署 Worker 也会覆盖环境文件。
 
 ## Worker 重启后离线
 

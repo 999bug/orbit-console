@@ -3,7 +3,9 @@ package com.orbit.hadoop.kudu;
 import com.orbit.hadoop.model.WorkerException;
 import org.apache.kudu.client.KuduException;
 import org.apache.kudu.client.Status;
+import org.ietf.jgss.GSSException;
 
+import javax.security.auth.login.LoginException;
 import java.util.Locale;
 import java.util.concurrent.TimeoutException;
 
@@ -19,11 +21,19 @@ public final class KuduErrors {
         if (throwable == null) {
             return WorkerException.internal(context + ": unknown error", null);
         }
-        Throwable cause = throwable;
-        while (cause != null) {
+        for (Throwable cause = throwable; cause != null; cause = nextCause(cause)) {
             if (cause instanceof WorkerException worker) {
                 return worker;
             }
+        }
+        for (Throwable cause = throwable; cause != null; cause = nextCause(cause)) {
+            if (cause instanceof GSSException || cause instanceof LoginException) {
+                return WorkerException.kerberosAuthFailed(
+                        context + ": Kerberos authentication failed (" + shortMessage(cause) + ")", throwable);
+            }
+        }
+        Throwable cause = throwable;
+        while (cause != null) {
             if (cause instanceof KuduException kudu) {
                 return fromKudu(kudu, context);
             }
@@ -35,16 +45,18 @@ public final class KuduErrors {
             if (cause instanceof TimeoutException timeout) {
                 return WorkerException.timeout(context + ": operation timed out", timeout);
             }
-            if (cause.getCause() == cause) {
-                break;
-            }
-            cause = cause.getCause();
+            cause = nextCause(cause);
         }
         String message = shortMessage(throwable);
         if (message.toLowerCase(Locale.ROOT).contains("not found")) {
             return WorkerException.notFound(context + ": table not found (" + message + ")");
         }
         return WorkerException.internal(context + ": " + message, throwable);
+    }
+
+    private static Throwable nextCause(Throwable cause) {
+        Throwable parent = cause.getCause();
+        return parent == cause ? null : parent;
     }
 
     private static WorkerException fromKudu(KuduException exception, String context) {
