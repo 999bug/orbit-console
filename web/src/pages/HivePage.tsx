@@ -132,7 +132,9 @@ export function HivePage() {
     if (!db || !targets.canOperate) return;
     setSelectedTable(table);
     setDetailLoading(true);
+    setDescribe(undefined);
     setPreview(undefined);
+    setPartitions(undefined);
     setSqlResult(undefined);
     setActiveTab('data');
     try {
@@ -140,8 +142,16 @@ export function HivePage() {
       setDescribe(detail);
       const previewResult = await run<HiveQueryResult>('查询 Hive 表数据', 'hive.table.query', { database: db, table, limit: queryLimit, offset: 0 });
       setPreview(previewResult);
-      const partitionResult = await run<HivePartitionList>('加载 Hive 分区', 'hive.partitions.list', { database: db, table });
-      setPartitions(partitionResult);
+      if (detail.partition_columns.length > 0) {
+        try {
+          const partitionResult = await run<HivePartitionList>('加载 Hive 分区', 'hive.partitions.list', { database: db, table });
+          setPartitions(partitionResult);
+        } catch (reason) {
+          message.error(errorText(reason, 'Hive 分区加载失败'));
+        }
+      } else {
+        setPartitions({ database: db, table, partitions: [], truncated: false });
+      }
     } catch (reason) {
       message.error(errorText(reason, '表详情加载失败'));
     } finally {

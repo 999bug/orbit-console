@@ -643,6 +643,9 @@ public class HiveService {
     private PartitionList listPartitions(Connection conn, String database, String table, int limit) throws SQLException {
         List<String> partitions = new ArrayList<>();
         boolean truncated = false;
+        if (describeTable(conn, database, table).partitionColumns().isEmpty()) {
+            return new PartitionList(database, table, partitions, false);
+        }
         try (Statement statement = newTimeoutStatement(conn);
              ResultSet resultSet = statement.executeQuery("SHOW PARTITIONS "
                      + quote(database, "database") + "." + quote(table, "table"))) {

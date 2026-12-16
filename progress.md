@@ -65,3 +65,12 @@
 - HDFS 路径修复：Worker `HdfsService` 输出目录条目与测试文件列表时改用 URI 路径部分（`/hbase`），不再返回 `hdfs://authority/hbase`；控制面 `normalizeHdfsPath` 与 Worker `HdfsPathGuard` 同时兼容完整 `hdfs://` URI 并规范化；前端 HDFS 文件页统一规范化后端返回的目录条目路径，修复点击目录名/“进入”报 `HDFS path must be absolute: hdfs://...`。
 - 真实环境探测（Worker 主机直连已配置的 CDH6 集群）：HDFS 可列出 `/` 与 `/hbase`；Hive `default.test`、`t1500_db`、`yanty_*` 等正常表可 DESCRIBE/SELECT，`biz_demo` 表因 HiveServer 端缺存储处理器类（`KuduStorageHandler` / `ClassNotFoundException`）失败；HBase 连接与 Kerberos 认证成功但 `devuser` 无权限，服务端 ACL 过滤导致命名空间/表列表为空且直接读取被拒。需管理员授予 HBase 权限或提供控制台登录后进行 API/UI 端到端复测。
 - 发布版本准备：v0.3.3。
+
+## 2026-12-16（生产环境集成测试与 Hive 非分区表修复）
+- 使用生产控制台 admin 会话对已配置的 HDFS / Hive / HBase / Kudu 环境执行真实 API 与 UI 集成测试（测试临时数据均已清理，未记录任何凭据）。
+- HDFS：连接测试通过；列目录（含完整 URI 规范化）、mkdir、write、read、stat、list、rename、delete 通过；append 持续失败于单 DataNode pipeline 替换错误（`Failed to replace a bad datanode ... no more good datanodes available`），属于集群环境问题；生产页面点击 `hbase` 目录名与返回上级均正常且无错误提示。
+- Hive：连接测试、数据库清单（7 个库）、表清单、表结构/数据预览、只读 SQL 在 `default`、`t1500_db`、`yanty_*` 等正常表通过；`biz_demo` 表在 HiveServer 端缺 `KuduStorageHandler` 导致 `ClassNotFoundException`；临时库建库、建表、DESCRIBE、删表删库通过，`INSERT` 因 Hive on Spark 无法创建 Spark client（`SparkTask` / `spark-submit` exit 1）失败，属集群环境问题。
+- 修复 Hive 非分区表点击报错：Worker `hive.partitions.list` 先通过 DESCRIBE 判断是否存在分区列，非分区表直接返回空分区列表，不再执行 `SHOW PARTITIONS` 报错；前端 Hive 页面仅在有分区列时请求分区接口，并在切换表时清理旧结构/预览/分区状态。新增 Java 单测覆盖非分区表与分区表分支，Playwright 本地 mock 验证非分区表不再请求分区接口且无错误提示、分区表正常展示。
+- HBase：连接与 Kerberos 测试通过（版本 `2.1.0-cdh6.3.2`），但 `devuser` 仍无访问权限，服务端 ACL 过滤导致命名空间/表列表为空，describe/scan 返回 `AccessDeniedException`；需 HBase 超级管理员授权后复测。
+- Kudu：三个已配置集群的 `cluster.test`、`cluster.status`、`tables.list`、`table.describe`、`table.query` 均通过（超大数据表首次查询超过 180 秒超时，小表查询正常）；Kudu 工作台与“自动建表”弹窗默认留空参数显示验证通过；自动建表/删表的真实生产写入测试被自动模式拦截，待用户明确授权。
+- 发布版本准备：v0.3.4。

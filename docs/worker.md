@@ -117,7 +117,7 @@ ssh root@<目标机> 'chmod 0644 /opt/orbit-console/lib/hadoop-worker.jar.new &&
 
 普通重启会加载已保存的 Worker 令牌，不再次消耗注册令牌。
 
-安装脚本会把控制服务版本写入 `/etc/orbit-console/worker-<ID>.env` 的 `ORBIT_WORKER_VERSION`，使 Worker 版本与控制台版本保持一致（例如 `v0.3.3`）。Worker 注册和心跳上报该版本，Kudu Worker 列表与 Kudu 工作台据此显示正在运行的 Worker 版本。旧版本安装的 Worker 需要重新部署一次才能更新版本显示。
+安装脚本会把控制服务版本写入 `/etc/orbit-console/worker-<ID>.env` 的 `ORBIT_WORKER_VERSION`，使 Worker 版本与控制台版本保持一致（例如 `v0.3.4`）。Worker 注册和心跳上报该版本，Kudu Worker 列表与 Kudu 工作台据此显示正在运行的 Worker 版本。旧版本安装的 Worker 需要重新部署一次才能更新版本显示。
 
 ## 支持的操作
 

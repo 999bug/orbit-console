@@ -87,7 +87,7 @@ HDFS 路径字段接受 `/hbase` 这类绝对路径，也兼容 FileStatus 返�
 | `hive.table.drop` | `database`, `table`, `purge?`, `confirm` | `DROP TABLE IF EXISTS` |
 | `hive.table.rename` | `database`, `table`, `new_name`, `new_database?`, `confirm` | 重命名/移动表 |
 | `hive.table.columns.add` | `database`, `table`, `column:{name,type,comment?}`, `cascade?`, `confirm` | 添加列 |
-| `hive.partitions.list` | `database`, `table`, `limit?` | 列出分区 |
+| `hive.partitions.list` | `database`, `table`, `limit?` | 列出分区；非分区表返回空数组而不是报错 |
 | `hive.partition.add` | `database`, `table`, `partition:{key:value}`, `location?` | 添加分区 |
 | `hive.partition.drop` | `database`, `table`, `partition:{key:value}`, `confirm` | 删除分区 |
 | `hive.rows.insert` | `database`, `table`, `rows:[{col:value}]`, `partition?`, `confirm` | 按表结构类型安全格式化后 `INSERT INTO ... VALUES` |
